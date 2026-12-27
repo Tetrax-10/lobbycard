@@ -1155,6 +1155,136 @@ class SettingsActivity : Activity() {
             menu.open(initial, 474, (resources.displayMetrics.heightPixels * 0.78).toInt())
     }
 
+    private fun pairServer(address: String, onPaired: () -> Unit, onCancel: () -> Unit) {
+        val pairing = try {
+            ServerPairing(address)
+        } catch (error: IllegalArgumentException) {
+            onCancel()
+            return
+        }
+        val menu = Menu("Pair this TV")
+        menu.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        val ui = PairingPanel(menu)
+        val message = ui.message
+        val retry = ui.retry
+        val cancel = ui.cancel
+        val device = serverDeviceName(Build.MODEL)
+        var active = true
+        var verifier = newPairingVerifier()
+        var pairingId: String? = null
+        var deadline = 0L
+        lateinit var poll: Runnable
+        fun failed(error: Throwable) {
+            if (!active || isDestroyed) return
+            android.util.Log.w("Lobbycard", "Server pairing failed: ${error.javaClass.simpleName}: ${error.message}")
+            pairingId = null
+            message.removeCallbacks(poll)
+            ui.qr.setImageDrawable(null)
+            ui.code.text = ""
+            retry.visibility = View.VISIBLE
+            retry.isEnabled = true
+            cancel.isEnabled = true
+            message.text = when {
+                error is SourceError -> error.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn’t pair with the server."
+                error is IOException -> "Couldn’t reach the server. Check the HTTPS address and Wi-Fi."
+                else -> "Couldn’t pair with the server. Check the HTTPS address and network."
+            }
+            if (menu.isShowing) retry.requestFocus()
+        }
+        fun save(token: String) {
+            pairingId = null
+            message.removeCallbacks(poll)
+            ui.qr.setImageDrawable(null)
+            ui.code.text = ""
+            retry.visibility = View.GONE
+            cancel.isEnabled = false
+            message.text = "Saving pairing on this TV…"
+            Wallpapers.worker.execute {
+                val result = runCatching { ServerTokens.save(applicationContext, address, token) }
+                runOnUiThread {
+                    if (isDestroyed || !active) return@runOnUiThread
+                    result.onSuccess {
+                        active = false
+                        menu.onBack = null
+                        menu.dismiss()
+                        onPaired()
+                    }.onFailure { failed(SourceError("Couldn’t save pairing on this TV.")) }
+                }
+            }
+        }
+        fun waitFor() {
+            if (!active || isDestroyed || !menu.isShowing) return
+            pairingId?.let {
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) {
+                    failed(SourceError("Pairing code expired. Get a new code."))
+                } else {
+                    message.text = "Enter this code under Pair TV in the server gallery."
+                    message.removeCallbacks(poll)
+                    message.postDelayed(poll, minOf(remaining, 3000L))
+                }
+            }
+        }
+        poll = Runnable {
+            if (!active || isDestroyed || !menu.isShowing) return@Runnable
+            val id = pairingId ?: return@Runnable
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                failed(SourceError("Pairing code expired. Get a new code."))
+                return@Runnable
+            }
+            val current = verifier
+            Wallpapers.worker.execute {
+                val result = runCatching { pairing.poll(id, current) }
+                runOnUiThread {
+                    if (!active || isDestroyed || !menu.isShowing) return@runOnUiThread
+                    result.onSuccess { token ->
+                        if (token == null) waitFor() else save(token)
+                    }.onFailure(::failed)
+                }
+            }
+        }
+        fun begin() {
+            pairingId = null
+            verifier = newPairingVerifier()
+            message.removeCallbacks(poll)
+            ui.row.visibility = View.VISIBLE
+            ui.qr.setImageDrawable(null)
+            ui.code.text = ""
+            retry.visibility = View.GONE
+            cancel.isEnabled = true
+            cancel.requestFocus()
+            message.text = "Requesting a pairing code…"
+            val current = verifier
+            Wallpapers.worker.execute {
+                val result = runCatching {
+                    val started = pairing.start(device, current)
+                    started to ui.bitmap(pairing.base.toString().trimEnd('/'))
+                }
+                runOnUiThread {
+                    if (!active || isDestroyed || !menu.isShowing) return@runOnUiThread
+                    result.onSuccess { (started, bitmap) ->
+                        pairingId = started.id
+                        deadline = SystemClock.elapsedRealtime() + started.expiresIn * 1000L
+                        ui.qr.setImageBitmap(bitmap)
+                        ui.url.text = pairing.base.toString().removePrefix("https://").trimEnd('/')
+                        ui.code.text = started.code
+                        waitFor()
+                    }.onFailure(::failed)
+                }
+            }
+        }
+        menu.onBack = { if (active) onCancel() }
+        menu.setOnDismissListener {
+            active = false
+            message.removeCallbacks(poll)
+            ui.code.text = ""
+        }
+        retry.setOnClickListener { begin() }
+        menu.open(cancel, 474, (resources.displayMetrics.heightPixels * 0.78).toInt())
+        begin()
+    }
+
     private fun wetrakrConnect(done: (String) -> Unit, onBack: (() -> Unit)? = null) {
         val api = WeTrakrApi()
         val menu = Menu("Connect to WeTrakr")
@@ -2213,7 +2343,7 @@ class SettingsActivity : Activity() {
         left.put(style, 41)
         val connect = button("Connect & preview")
         left.put(connect, 46, 12)
-        val status = label("Enter your Lobbycard server’s LAN address.", 13, muted)
+        val status = label("Enter your server’s LAN address or HTTPS URL.", 13, muted)
         left.put(status, 50, 6)
         val about = navigation().apply {
             text = "About Lobbycard"
@@ -2436,7 +2566,10 @@ class SettingsActivity : Activity() {
                         val chosenTheme = theme
                         val family = familyOnly
                         Wallpapers.worker.execute {
-                            runCatching { Server(host, chosenTheme, family).exclude(title) }.onFailure {
+                            runCatching {
+                                Server(host, chosenTheme, family,
+                                    ServerTokens.get(applicationContext, host)).exclude(title)
+                            }.onFailure {
                                 android.util.Log.w("Lobbycard", "Server exclude failed: ${it.javaClass.simpleName}")
                             }
                         }
@@ -2555,14 +2688,26 @@ class SettingsActivity : Activity() {
                         status.text = if (selected == Mode.SERVER) prefs.getString("serverProgress", "Server accepted the list.")
                             else if (count < requested) "$count of $requested available for preview."
                             else "Wallpaper preview updated."
-                    }.onFailure {
-                        android.util.Log.w("Lobbycard", "$selected refresh failed: ${it.javaClass.simpleName}")
-                        status.text = if (it is SourceError) it.message
-                        else if (selected == Mode.STANDALONE)
-                            "Couldn’t generate. Check ${chosenSource.provider} access and Wi-Fi."
-                        else when (it) {
-                            is IllegalArgumentException -> "Enter a host and port, e.g. 192.168.1.20:5000."
-                            is IOException -> if (it.javaClass == IOException::class.java) it.message
+                    }.onFailure { error ->
+                        android.util.Log.w("Lobbycard", "$selected refresh failed: ${error.javaClass.simpleName}")
+                        status.text = if (selected == Mode.STANDALONE) {
+                            if (error is SourceError) error.message
+                            else "Couldn’t generate. Check ${chosenSource.provider} access and Wi-Fi."
+                        } else when (error) {
+                            is ServerAuthException -> {
+                                Wallpapers.worker.execute { ServerTokens.clear(applicationContext, host) }
+                                status.text = "Pair this TV to use the server."
+                                pairServer(host,
+                                    onPaired = {
+                                        status.text = "Paired with server. Sending the list…"
+                                        refresh()
+                                    },
+                                    onCancel = { status.text = "Pair this TV to use the server." })
+                                return@runOnUiThread
+                            }
+                            is IllegalArgumentException -> error.message
+                                ?: "Enter a host and port, e.g. 192.168.1.20:5000."
+                            is IOException -> if (error.javaClass == IOException::class.java) error.message
                                 else "Server unreachable. Check the address and Wi-Fi."
                             else -> "Couldn’t read the wallpaper. Check the server."
                         }

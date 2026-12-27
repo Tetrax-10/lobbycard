@@ -1,6 +1,7 @@
 *
 !requirements.txt
 !app.py
+!access.py
 !gallery.py
 !wallpaper_engine.py
 !fonts/

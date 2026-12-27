@@ -1,0 +1,4 @@
+{$LOBBYCARD_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy lobbycard:5000
+}

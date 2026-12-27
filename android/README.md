@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.0.1** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.1.0** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed [lobbycard-1.0.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.1/lobbycard-1.0.1.apk)
+Download the signed [lobbycard-1.1.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.1.0/lobbycard-1.1.0.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.0.1.apk
+adb install -r lobbycard-1.1.0.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.0.1 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.1.0 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -112,7 +112,7 @@ mode and theme for Projectivy. The saved server address survives mode changes.
 MDBList is a separate account with its own API key and supplies optional ratings
 plus Watchlist and Watched history lists. Updating TMDB replaces only the TMDB
 key and preserves a saved MDBList key; removing TMDB removes all saved accounts.
-Credentials are encrypted using Android Keystore and excluded from backups. Removal leaves
+Credentials and paired server tokens are encrypted using Android Keystore and excluded from backups. Removal leaves
 cached images available. Open **Appearance and rotation** and use Left/Right to
 choose COLOR or DARK, 4K (default) or 1080p, and batch size. Select Done, then
 Generate. Back cancels changes in the panel. The TV needs internet access to fetch
@@ -223,8 +223,13 @@ separately on each TV and do not copy one grant's tokens between the TV and
 server.
 
 **Server:** Start the updated [server](../server/README.md) and enter its LAN
-host and port. Both modes share the TV's accounts, source picker, media filters
-and batch size. Set up TMDB on the TV, choose a list, then **Generate on server**.
+host and port, or its public `https://` address for a remote server. Both modes
+share the TV's accounts, source picker, media filters and batch size. Set up
+TMDB on the TV, choose a list, then **Generate on server**. Remote servers
+require HTTPS. If the server asks for pairing, Lobbycard shows a code and QR
+code: sign in to the server gallery on a phone or computer, select **Pair TV**,
+enter the code, and the TV saves the encrypted device token and continues.
+Removing the server's pairing in the gallery revokes access immediately.
 This also activates automatic refresh after upgrading from the old server picker.
 The TV sends up to 100 typed TMDB IDs, the selected theme, the family filter and
 a source label to the server. Only the selected theme is rendered. Existing files
@@ -238,7 +243,8 @@ from the preview to return to the generation control.
 Account credentials and Jellyfin actions stay on the TV. The server uses its
 own TMDB access for artwork and optional MDBList access for ratings.
 Titles are visible in the shared gallery and old TV-managed entries are replaced
-only after new renderings succeed. Use a trusted LAN.
+only after new renderings succeed. Remote servers require HTTPS and a trusted TLS
+certificate; LAN servers keep working over HTTP without authentication.
 The TV caches all available matches for preview and rotation.
 The server still sends a 4K JPEG. In 1080p mode the TV downsizes it before
 caching, so the download size stays the same.

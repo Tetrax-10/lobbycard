@@ -1,0 +1,38 @@
+services:
+  lobbycard:
+    build: .
+    image: ghcr.io/prsmstudio/lobbycard:1.1.0
+    container_name: lobbycard
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      LOBBYCARD_AUTH_ENABLED: "true"
+      LOBBYCARD_TRUST_PROXY: "true"
+    expose:
+      - "5000"
+    volumes:
+      - ./output:/app/output
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  caddy:
+    image: caddy:2
+    container_name: lobbycard-caddy
+    restart: unless-stopped
+    depends_on:
+      - lobbycard
+    environment:
+      LOBBYCARD_DOMAIN: ${LOBBYCARD_DOMAIN:?Set LOBBYCARD_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

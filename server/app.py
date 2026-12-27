@@ -1,14 +1,25 @@
-"""Lobbycard LAN wallpaper API."""
+"""Lobbycard LAN and remote wallpaper API."""
 import os
 import random
 
 from flask import Flask, abort, jsonify, request, send_file, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+import access
 import gallery
 from wallpaper_engine import load_memory, is_family_certification
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+if access.trust_proxy:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+app.register_blueprint(access.app)
 app.register_blueprint(gallery.app)
+
+
+@app.get("/health")
+def health():
+    return jsonify(ok=True)
 
 
 def requested_theme():

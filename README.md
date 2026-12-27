@@ -2,11 +2,11 @@
 
 Lobbycard turns movies and TV shows into rotating wallpapers for **Projectivy Launcher on Android TV**. Each wallpaper pairs artwork with details like the title, runtime and ratings when available. Choose `COLOR` or `DARK` and generate wallpapers on your TV or a self-hosted Docker server.
 
-[**Download Lobbycard 1.0.1 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.1/lobbycard-1.0.1.apk) · [Release notes](https://github.com/prsmstudio/lobbycard/releases/tag/v1.0.1) · [Docker setup](server/README.md)
+[**Download Lobbycard 1.1.0 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.1.0/lobbycard-1.1.0.apk) · [Release notes](https://github.com/prsmstudio/lobbycard/releases/tag/v1.1.0) · [Docker setup](server/README.md)
 
 ![Android TV home screen with Lobbycard’s The Godfather wallpaper behind the app row](docs/godfather-lobbycard.jpg)
 
-**Current version: 1.0.1.** If you use 0.9.x or 1.0.0, install 1.0.1 manually over the signed app once. Future releases can be installed from the TV: select the update banner or open **About → Check for updates**.
+**Current version: 1.1.0.** If you use 0.9.x or 1.0.0, install 1.1.0 manually over the signed app once. If you use 1.0.1 or later, select the update banner or open **About → Check for updates** on the TV.
 
 ## Quick start
 
@@ -15,7 +15,7 @@ You’ll need Android TV 8.0 or later and **Projectivy Launcher Premium** for wa
 | Setup | What you need |
 | --- | --- |
 | **Standalone on the TV** | The signed release APK and a TMDB API key or read token. Rendering happens on the TV; no server required. |
-| **TV + Docker server** | The APK, a Docker host on the same LAN, a TMDB key in the server `.env`, and a TMDB key on the TV to browse and send titles. Optional: MDBList for ratings. |
+| **TV + Docker server** | The APK, a Docker host on the same LAN or a VPS, a TMDB key in the server `.env`, and a TMDB key on the TV to browse and send titles. Optional: MDBList for ratings. |
 
 Get a key from [TMDB account settings](https://www.themoviedb.org/settings/api). Either the **API Read Access Token** (preferred) or the **API Key (v3 auth)** works. An optional MDBList key is available at [MDBList preferences](https://mdblist.com/preferences/). On the server, MDBList supplies rating badges; server-generated feeds (`TMDB trending`, Trakt, Simkl, Jellyfin) require at least two rating sources per title, while titles sent from the TV in Server mode render with TMDB alone.
 
@@ -23,7 +23,7 @@ Get a key from [TMDB account settings](https://www.themoviedb.org/settings/api).
 
 ### Android TV app
 
-1. Download [lobbycard-1.0.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.1/lobbycard-1.0.1.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
+1. Download [lobbycard-1.1.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.1.0/lobbycard-1.1.0.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
 2. Open **Lobbycard → Manage accounts → TMDB** and enter your API key or read token.
 3. Choose **Mode → Standalone** or [connect to your server](#connect-the-tv-to-the-docker-server). Under **Library**, select a source such as TMDB Trending, choose `COLOR` or `DARK`, and generate your first batch.
 4. Select **Lobbycard** as the wallpaper provider in Projectivy Launcher Premium.
@@ -34,7 +34,7 @@ For Trakt, Simkl, WeTrakr or Plex, open **Manage accounts**, choose the service 
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.0.1.apk
+adb install -r lobbycard-1.1.0.apk
 ```
 
 ### Update on the TV
@@ -54,7 +54,7 @@ Use the GitHub Container Registry image when the compose file is not inside the 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.0.1
+    image: ghcr.io/prsmstudio/lobbycard:1.1.0
     container_name: lobbycard
     ports:
       - "5003:5000"
@@ -102,13 +102,13 @@ docker compose down                # stop
 git pull && docker compose up -d --build   # update
 ```
 
-The gallery, generation endpoint, and deletion controls have **no authentication**. Use the server only on a trusted LAN and never expose it to the internet.
+LAN installs have **no authentication** by default: use them only on a trusted LAN and never expose port `5000` to the internet. For remote access from a VPS, follow [Secure remote access](server/README.md#secure-remote-access-vps): HTTPS, admin sign-in and TV pairing are built in, and the server keeps only hashed device tokens.
 
 ### Connect the TV to the Docker server
 
 1. Start the server and make sure the TV is on the same network.
 2. In Lobbycard, select **Mode** and switch to **Server**.
-3. Enter the server address and host port, for example `192.168.1.20:5003` for the TrueNAS example above or `192.168.1.20:5000` for the source-build Compose file.
+3. Enter the server address and host port, for example `192.168.1.20:5003` for the TrueNAS example above or `192.168.1.20:5000` for the source-build Compose file. For a remote server, enter its `https://` address and approve the pairing code in the server gallery.
 4. Set up TMDB on the TV under **Manage accounts**, choose a source, and select **Generate on server**.
 
 Server mode needs TMDB configured in both places: on the TV to browse lists and send titles, and in the server `.env` to fetch artwork and metadata. The server renders the wallpapers independently, and the TV downloads finished images into its preview and Projectivy rotation. Account credentials and Jellyfin actions stay on the TV.
@@ -121,7 +121,7 @@ Choose **Mode → Standalone** on the TV. Open **Manage accounts → TMDB** and 
 
 ## Features
 
-- **Standalone or Server mode**: Render 4K or 1080p wallpapers on the TV, or connect to a Lobbycard server on the LAN.
+- **Standalone or Server mode**: Render 4K or 1080p wallpapers on the TV, or connect to a Lobbycard server on your LAN or over HTTPS from a VPS.
 - **Sources**: TMDB, Trakt, Simkl, MDBList ratings and lists, WeTrakr, public Letterboxd lists and diary, Jellyfin, and Plex.
 - **Letterboxd lists**: Six curated official lists plus My lists with custom list URLs and a built-in phone manager reached by scanning a QR code on the local network.
 - **Per-list media choice**: Movies, TV series, or Both (with Mini Series for Letterboxd).
@@ -143,6 +143,7 @@ The server is configured in `server/.env`; start from [`server/.env.example`](se
 - `TRAKT_ENABLED`, `TRAKT_CLIENT_ID`, and `TRAKT_USERNAME` for public Trakt lists.
 - `SIMKL_ENABLED`, `SIMKL_CLIENT_ID`, and `SIMKL_ACCESS_TOKEN` for Simkl (AUTH V2 token).
 - `JELLYFIN_ENABLED`, `JELLYFIN_URL`, `JELLYFIN_API_KEY`, and `JELLYFIN_USER_ID` for a Jellyfin library.
+- `LOBBYCARD_AUTH_ENABLED`, `LOBBYCARD_ADMIN_PASSWORD`, and `LOBBYCARD_TRUST_PROXY` for HTTPS remote access with TV pairing (`LOBBYCARD_DOMAIN` for the included Caddy example).
 
 See [`server/README.md`](server/README.md) and [`server/.env.example`](server/.env.example) for every option, API endpoints, and tracking-source details. Never commit `.env` files, API keys, tokens, keystores, or personal server credentials.
 

@@ -182,7 +182,7 @@ object Wallpapers {
                 return catalog to pool
             }
             if (mode == Mode.SERVER) {
-                val server = Server(address, theme, familyOnly)
+                val server = Server(address, theme, familyOnly, ServerTokens.get(c, address))
                 val previous = before["serverTitles"] as? String
                 val titles = if (automatic && previous != null) {
                     val rows = org.json.JSONObject(previous)

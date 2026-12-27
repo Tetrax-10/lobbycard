@@ -1,5 +1,8 @@
 package tv.lobbycard
 
+import okhttp3.Request
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -65,6 +68,109 @@ class ServerTest {
         for (link in listOf(null, "", "jellyfin://items/", "jellyfin://items/1?x=2",
                 "jellyfin://items/../../file", "intent://items/1")) {
             assertNull(jellyfinItemId(link))
+        }
+    }
+
+    @Test fun localAddressesKeepHttpAndRemoteAddressesRequireHttps() {
+        assertEquals("http://localhost:5000/", parseServerBase("localhost:5000").toString())
+        assertEquals("http://192.168.1.20:5000/", parseServerBase("192.168.1.20:5000").toString())
+        assertEquals("http://lobbycard:5000/", parseServerBase("lobbycard:5000").toString())
+        assertEquals("http://[::1]:5000/", parseServerBase("[::1]:5000").toString())
+        assertEquals("https://example.com/", parseServerBase("example.com").toString())
+        assertEquals("https://example.com:8443/", parseServerBase("example.com:8443").toString())
+        assertEquals("https://192.168.1.20:5000/", parseServerBase("https://192.168.1.20:5000").toString())
+        assertTrue(isLocalServerHost("10.0.0.2"))
+        assertTrue(isLocalServerHost("172.31.255.1"))
+        assertFalse(isLocalServerHost("172.32.0.1"))
+        assertFalse(isLocalServerHost("example.com"))
+        for (address in listOf("", "http://example.com", "http://8.8.8.8:5000",
+                "https://example.com/path", "user:pass@example.com", "https://example.com?x=1")) {
+            assertThrows(IllegalArgumentException::class.java) { parseServerBase(address) }
+        }
+    }
+
+    @Test fun tokenIsSentOnlyToConfiguredServerOrigin() {
+        val token = "a".repeat(43)
+        val secured = Server("https://tv.example.org", Theme.COLOR, token = token)
+        assertEquals("Bearer $token", secured.request(secured.endpoint).header("Authorization"))
+        assertNull(server.request(server.endpoint).header("Authorization"))
+        assertEquals("https://tv.example.org", serverOriginKey("https://TV.EXAMPLE.ORG/"))
+        assertNull(serverOriginKey("http://example.com"))
+    }
+
+    @Test fun httpErrorsDistinguishExpiredPairingFromOtherFailures() {
+        assertTrue(serverHttpError(401) is ServerAuthException)
+        assertTrue(serverHttpError(426).message!!.contains("HTTPS"))
+        assertEquals("Server returned HTTP 500.", serverHttpError(500).message)
+    }
+
+    @Test fun pairingUsesHashedVerifierAndPollsWithoutLeakingItInTheChallenge() {
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            serverPairingChallenge("abc"))
+        val verifier = newPairingVerifier()
+        assertTrue(verifier.matches(Regex("[a-f0-9]{64}")))
+        assertNotEquals(verifier, newPairingVerifier())
+        assertEquals("Lobbycard on Fire TV", serverDeviceName("  Fire TV\u0001 "))
+        assertEquals("Lobbycard on Android TV", serverDeviceName(null))
+        assertEquals(80, serverDeviceName("x".repeat(120)).length)
+    }
+
+    private fun requestJson(request: Request): JSONObject {
+        val buffer = Buffer()
+        request.body!!.writeTo(buffer)
+        return JSONObject(buffer.readUtf8())
+    }
+
+    @Test fun pairingStartAndPollProtectTheTokenWithTheVerifier() {
+        val verifier = "v".repeat(64)
+        var polls = 0
+        val pairing = ServerPairing("https://tv.example.org") { request ->
+            val body = requestJson(request)
+            when (request.url.encodedPath) {
+                "/api/pair/request" -> {
+                    assertEquals(serverPairingChallenge(verifier), body.getString("challenge"))
+                    assertEquals("Lobbycard on TV", body.getString("device"))
+                    assertNull(request.header("Authorization"))
+                    200 to JSONObject("""{"id":"0123456789abcdef0123456789abcdef",
+                        "code":"ABCD-EFGH","expiresIn":300}""")
+                }
+                "/api/pair/token" -> {
+                    assertEquals(verifier, body.getString("verifier"))
+                    if (++polls == 1) 200 to JSONObject("""{"status":"pending"}""")
+                    else 200 to JSONObject("""{"token":"${"t".repeat(43)}"}""")
+                }
+                else -> error(request.url.encodedPath)
+            }
+        }
+        val started = pairing.start("Lobbycard on TV", verifier)
+        assertEquals("ABCD-EFGH", started.code)
+        assertEquals(300, started.expiresIn)
+        assertNull(pairing.poll(started.id, verifier))
+        assertEquals("t".repeat(43), pairing.poll(started.id, verifier))
+    }
+
+    @Test fun pairingRejectsPlainHttpAndReportsExpiredOrMissingAuth() {
+        assertThrows(IllegalArgumentException::class.java) { ServerPairing("http://example.com") }
+        val pairing = ServerPairing("https://tv.example.org") { 401 to JSONObject() }
+        assertThrows(SourceError::class.java) { pairing.start("tv", "v".repeat(64)) }
+        val expired = ServerPairing("https://tv.example.org") { 410 to JSONObject() }
+        assertThrows(SourceError::class.java) { expired.poll("id", "v".repeat(64)) }
+        val busy = ServerPairing("https://tv.example.org") { 429 to JSONObject() }
+        assertTrue(runCatching { busy.start("tv", "v".repeat(64)) }.exceptionOrNull()!!.message!!.contains("Wait"))
+    }
+
+    @Test fun pairingRejectsMalformedResponses() {
+        val badStart = listOf(
+            """{"id":"short","code":"ABCD-EFGH","expiresIn":300}""",
+            """{"id":"0123456789abcdef","code":"bad","expiresIn":300}""",
+            """{"id":"0123456789abcdef","code":"ABCD-EFGH","expiresIn":5}""")
+        for (reply in badStart) {
+            val pairing = ServerPairing("https://tv.example.org") { 200 to JSONObject(reply) }
+            assertThrows(SourceError::class.java) { pairing.start("tv", "v".repeat(64)) }
+        }
+        for (reply in listOf("""{"status":"approved","token":"bad"}""", """{"status":"ok"}""")) {
+            val pairing = ServerPairing("https://tv.example.org") { 200 to JSONObject(reply) }
+            assertThrows(SourceError::class.java) { pairing.poll("id", "v".repeat(64)) }
         }
     }
 

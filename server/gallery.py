@@ -8,6 +8,7 @@ import threading
 from uuid import uuid4
 from html import escape
 from datetime import datetime
+import access
 from wallpaper_engine import run_generation, generation_sources, DIR_COLOR, DIR_DARK, MEMORY_FILE, load_memory as get_memory, save_memory
 
 # Prefer COLOR and fall back to DARK.
@@ -189,12 +190,54 @@ def gallery():
 
     total      = len(items)
     excl_count = len(excluded)
+    auth_on    = access.auth_enabled()
+    csrf       = access.admin_csrf()
+    auth_tools = (
+        '<button class="btn btn-secondary" onclick="pairTV()">📺 Pair TV</button>'
+        '<button class="btn btn-secondary" onclick="showDevices()">Devices</button>'
+        '<button class="btn btn-secondary" onclick="signOut()">Sign out</button>'
+        if auth_on else "")
+    auth_panel = '<div id="devices" class="excl-bar" hidden></div>' if auth_on else ""
+    auth_script = """
+async function pairTV() {
+  const code = prompt('Enter the code shown on the TV:');
+  if (!code) return;
+  const r = await api('/api/pair/approve', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({code})});
+  const d = await r.json();
+  alert(r.ok ? 'Connected ' + d.device : (d.error || 'Pairing failed'));
+}
+async function showDevices() {
+  const panel = document.getElementById('devices');
+  const r = await api('/api/auth/devices');
+  const rows = await r.json();
+  panel.hidden = false;
+  panel.textContent = rows.length ? '' : 'No paired TVs.';
+  for (const row of rows) {
+    const label = document.createElement('span');
+    label.textContent = row.device + ' ';
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-danger'; btn.textContent = 'Revoke';
+    btn.onclick = async () => {
+      if (!confirm('Revoke access for ' + row.device + '?')) return;
+      await api('/api/auth/revoke', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({id: row.id})});
+      showDevices();
+    };
+    label.appendChild(btn); panel.appendChild(label);
+  }
+}
+async function signOut() {
+  await api('/logout', {method:'POST'}); location = '/login';
+}
+""" if auth_on else ""
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lobbycard-csrf" content="{escape(csrf)}">
 <title>Lobbycard</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -240,18 +283,26 @@ def gallery():
   <button class="btn btn-primary" onclick="triggerGen()" id="genBtn" disabled>↻ Regenerate last batch</button>
   <button class="btn btn-danger" onclick="triggerGen(true)" id="cancelBtn" hidden>Cancel generation</button>
   <button class="btn btn-secondary" onclick="location.reload()">⟳ Refresh</button>
+  {auth_tools}
 </div>
 <div id="status"></div>
+{auth_panel}
 {f'<div class="excl-bar">⊘ {excl_count} excluded titles &nbsp;<button class="btn btn-danger" onclick="clearExcluded()">Clear excluded list</button></div>' if excl_count > 0 else ''}
 <div class="grid" id="grid">
   {''.join([cards]) if cards else '<div class="empty">Choose a list and generate on your TV to start.</div>'}
 </div>
 <script>
+const csrf = document.querySelector('meta[name="lobbycard-csrf"]')?.content || '';
+function api(path, options = {{}}) {{
+  const headers = Object.assign({{}}, (options && options.headers) || {{}});
+  if (csrf) headers['X-Lobbycard-CSRF'] = csrf;
+  return fetch(path, Object.assign({{}}, options, {{headers}}));
+}}
 let jobId = '', revision = null;
 async function triggerGen(cancel = false) {{
   const status = document.getElementById('status');
   try {{
-    const r = await fetch(cancel ? '/api/cancel?id=' + jobId : '/api/generate', {{method:'POST'}});
+    const r = await api(cancel ? '/api/cancel?id=' + jobId : '/api/generate', {{method:'POST'}});
     if (!r.ok) throw new Error((await r.json()).error);
     await update();
   }} catch(e) {{
@@ -261,25 +312,25 @@ async function triggerGen(cancel = false) {{
 
 async function deleteCard(key) {{
   if (!confirm('Delete this wallpaper?')) return;
-  const r = await fetch('/api/delete/' + key, {{method:'POST'}});
+  const r = await api('/api/delete/' + key, {{method:'POST'}});
   if (r.ok) document.getElementById('card-' + key)?.remove();
 }}
 
 async function excludeCard(key) {{
   if (!confirm('Exclude this title? It will never be generated again.')) return;
-  const r = await fetch('/api/exclude/' + key, {{method:'POST'}});
+  const r = await api('/api/exclude/' + key, {{method:'POST'}});
   if (r.ok) document.getElementById('card-' + key)?.remove();
 }}
 
 async function clearExcluded() {{
   if (!confirm('Clear the excluded list? These titles can be generated again.')) return;
-  await fetch('/api/excluded/clear', {{method:'POST'}});
+  await api('/api/excluded/clear', {{method:'POST'}});
   location.reload();
 }}
 
 async function update() {{
   try {{
-    const r = await fetch('/api/status');
+    const r = await api('/api/status');
     const d = await r.json();
     const job = d.job;
     jobId = job.id || '';
@@ -291,7 +342,7 @@ async function update() {{
       'Generate from the TV to save a batch here.';
     const next = jobId + ':' + (job.ready || []).length + ':' + job.state;
     if (revision !== null && revision !== next) {{
-      const page = await (await fetch('/')).text();
+      const page = await (await api('/')).text();
       const grid = new DOMParser().parseFromString(page, 'text/html').getElementById('grid');
       if (grid) document.getElementById('grid').replaceWith(grid);
     }}
@@ -301,6 +352,7 @@ async function update() {{
 }}
 update();
 setInterval(update, 3000);
+{auth_script}
 </script>
 </body>
 </html>"""

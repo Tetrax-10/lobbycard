@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.0.1** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.1.0** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -10,7 +10,7 @@ the stack with your existing mounts and `.env`.
 Requirements:
 
 - Docker Engine with the Docker Compose plugin.
-- A host on the same trusted LAN as the Android TV.
+- A host on the same trusted LAN as the Android TV, or a VPS with a DNS name for secure remote access.
 - A TMDB read token or API v3 key. Add an MDBList API key for rating badges;
   server-generated feeds need at least two MDBList rating sources per title.
   Titles sent by the TV in Server mode render with TMDB alone.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.0.1` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.1.0` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.0.1
+    image: ghcr.io/prsmstudio/lobbycard:1.1.0
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -98,15 +98,121 @@ git pull && docker compose up -d --build   # update after pulling new code
 ```
 
 To connect the TV, open Lobbycard, choose **Mode → Server**, enter the server
-address and port such as `192.168.1.20:5000`, set up TMDB on the TV if needed,
-choose a source, and select **Generate on server**. Server mode needs TMDB in
+address and port such as `192.168.1.20:5000` (or its `https://` address for a
+remote server), set up TMDB on the TV if needed, choose a source, and select
+**Generate on server**. If the server has authentication enabled, the TV shows
+a pairing code; approve it from the server gallery as described below. Server mode needs TMDB in
 both places: on the TV to browse lists and send titles, and in the server
 `.env` for artwork and metadata. The server uses its own TMDB access and
 optional MDBList access for ratings. TV account credentials and Jellyfin
 actions stay on the TV.
 
-Use a trusted LAN only. The gallery, generation and deletion controls share
-the same port and do not require authentication. Do not forward it to the internet.
+By default the gallery, generation and deletion controls share the same port
+and do not require authentication. Use that mode only on a trusted LAN and do
+not forward port `5000` to the internet. For internet access, enable the
+built-in authentication and HTTPS proxy described under
+[Secure remote access](#secure-remote-access-vps).
+
+## Secure remote access (VPS)
+
+Lobbycard 1.1.0 can be exposed through a domain name with HTTPS, admin sign-in
+and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
+existing unauthenticated LAN behavior.
+
+### What the server enforces
+
+- When `LOBBYCARD_AUTH_ENABLED=true`, every request except `/health` requires
+  HTTPS (`426` over plain HTTP). `/login` and the TV pairing request/poll
+  endpoints need no session; everything else requires either an admin session
+  or a paired TV token. The admin gallery requires the password in
+  `LOBBYCARD_ADMIN_PASSWORD`; an empty password disables sign-in and pairing
+  approval.
+- TVs pair with a one-time 8-character code shown on the TV and approved while
+  signed in to the gallery. A paired TV receives a random Bearer token limited
+  to wallpaper status, images, render, cancel, exclude and job status. It cannot
+  open the gallery or call admin actions.
+- Device tokens are stored only as SHA-256 hashes in
+  `data/auth_sessions.json` (mode `0600`). Revoking a device in the gallery
+  deletes its hash immediately. Admin sessions live in memory for 12 hours and
+  are cleared on restart, so a server restart signs administrators out.
+- Login, pairing and admin revoke requests are rate limited per client address.
+  Gallery mutations require a per-session CSRF token in addition to the
+  `HttpOnly`, `Secure`, `SameSite=Strict` admin cookie. Responses disable
+  caching and framing; HTTPS responses send HSTS.
+
+### Deploy with the included HTTPS proxy
+
+[`compose.vps.yml`](compose.vps.yml) runs the Lobbycard container on an internal
+network only and puts [Caddy](Caddyfile) in front of it. Caddy obtains and renews
+a trusted Let's Encrypt certificate automatically.
+
+1. Point the domain's DNS `A`/`AAAA` record at the VPS and allow inbound TCP
+   `80`/`443` (plus UDP `443` for HTTP/3).
+2. Edit `server/.env` and set at least:
+
+   ```dotenv
+   TMDB_BEARER_TOKEN=your-tmdb-token
+   MDBLIST_API_KEY=
+   LOBBYCARD_AUTH_ENABLED=true
+   LOBBYCARD_ADMIN_PASSWORD=use-a-long-unique-password
+   LOBBYCARD_DOMAIN=lobby.example.com
+   ```
+
+   Keep `.env` private (mode `0600`) and never commit it. The VPS Compose file
+   sets `LOBBYCARD_TRUST_PROXY=true` and does not publish port `5000`.
+3. From `server/`, start the stack. To use the published image:
+
+   ```sh
+   docker compose -f compose.vps.yml pull lobbycard caddy
+   docker compose -f compose.vps.yml up -d --no-build
+   ```
+
+   Or build locally from this checkout with
+   `docker compose -f compose.vps.yml up -d --build`.
+4. Open `https://lobby.example.com/` in a browser, sign in with the admin
+   password, and confirm the certificate is valid. The gallery gains **Pair TV**,
+   **Devices** and **Sign out** controls.
+
+### Pair the TV
+
+1. In Lobbycard on the TV, keep **Mode → Server**, enter the full HTTPS origin
+   such as `https://lobby.example.com` (no trailing path), set up TMDB on the TV,
+   choose a source, and select **Generate on server**. Lobbycard requires HTTPS
+   for public addresses; LAN addresses such as `192.168.1.20:5000` still work
+   over HTTP.
+2. When the server asks for pairing, the TV displays an 8-character code and a
+   QR code for the server address.
+3. On a phone or computer, open the server gallery, sign in, select **Pair TV**
+   and enter the code. The TV saves the token in Android Keystore, encrypted and
+   excluded from backups, then continues the request automatically.
+4. Use **Devices** in the gallery to see paired TVs and **Revoke** to remove one.
+   The TV receives `401`, clears its saved token, keeps cached wallpapers and
+   asks to pair again on the next server request.
+
+If the server is on the LAN but authentication is enabled, use its trusted
+`https://` address (for example a local reverse proxy with a certificate the TV
+trusts); plain HTTP is rejected when authentication is enabled.
+
+### Custom reverse proxy
+
+If you use nginx, Traefik, Dockge or another proxy instead of
+[`compose.vps.yml`](compose.vps.yml):
+
+- Terminate TLS 1.2/1.3 with a certificate the TV trusts and forward to the
+  Lobbycard container over the private Docker network.
+- Set `LOBBYCARD_AUTH_ENABLED=true` and `LOBBYCARD_TRUST_PROXY=true`, pass the
+  original `Host`, `X-Forwarded-Proto: https`, and `X-Forwarded-For`, and do
+  **not** publish the Lobbycard port directly. Only enable
+  `LOBBYCARD_TRUST_PROXY` when every direct path to the container is blocked;
+  otherwise a client could spoof the forwarded HTTPS header.
+- Disable proxy logs for `/api/pair/`, `/login` and the `Authorization` header;
+  never log pairing codes or device tokens.
+- Keep the wallpapers under `server/output/` and auth/session metadata under
+  `server/data/`. Back up `data/` if you want paired TVs to survive a host
+  rebuild; admin sessions still reset when the server restarts.
+
+Use the standalone [activation service](auth/README.md) only for Trakt/Simkl
+provider sign-in; it is separate from the wallpaper server and its auth options.
 
 ## Troubleshooting
 
@@ -161,6 +267,15 @@ Default limits are 100 per Trakt media type and 100 total for Simkl planned.
 
 Invalid themes return 400. A filter with no matches returns 404. An empty
 catalog returns 503. Keep the previous image cached on the TV in these cases.
+
+With authentication enabled, every device request includes
+`Authorization: Bearer <token>`; missing, revoked or admin-only routes return
+`401`/`403`. TVs obtain a token from `POST /api/pair/request` (device name and
+SHA-256 challenge of a local verifier), then poll `POST /api/pair/token` with
+the pairing id and verifier; an administrator approves the code with
+`POST /api/pair/approve`. Pairing requests expire after five minutes and can be
+used once. `GET /api/auth/devices` and `POST /api/auth/revoke` require the admin
+session.
 
 The Android app uses its own accounts and list selection. `POST /api/render`
 accepts `{"titles":["movie/42","tv/42"],"family":false,"theme":"COLOR","label":"TMDB Popular"}`

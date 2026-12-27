@@ -123,5 +123,6 @@ internal object Vault {
         file(c).delete()
         simklCache(c).delete()
         store.deleteEntry(alias)
+        ServerTokens.clearAll(c)
     }
 }

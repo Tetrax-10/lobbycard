@@ -16,7 +16,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py gallery.py wallpaper_engine.py ./
+COPY app.py access.py gallery.py wallpaper_engine.py ./
 COPY fonts/ fonts/
 COPY icons/ icons/
 
@@ -26,7 +26,7 @@ RUN mkdir -p output data
 EXPOSE 5000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/api/themes/list', timeout=3).close()"]
+    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=3).close()"]
 
 # One worker shares the gallery's in-memory generation lock across requests.
 CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--worker-class", "gthread", "--threads", "4", "app:app"]

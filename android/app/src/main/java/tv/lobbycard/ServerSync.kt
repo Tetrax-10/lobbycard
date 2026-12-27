@@ -28,17 +28,28 @@ internal object ServerSync {
         val c = context.applicationContext
         if (!Wallpapers.prefs(c).contains("serverJob") || !scheduled.compareAndSet(false, true)) return
         Wallpapers.worker.schedule({
+            var retry = true
             try {
                 sync(c)
                 failures = 0
+            } catch (e: ServerAuthException) {
+                retry = false
+                failures = 0
+                val address = Wallpapers.prefs(c).getString("address", "").orEmpty()
+                if (address.isNotBlank()) ServerTokens.clear(c, address)
+                Wallpapers.prefs(c).edit().remove("serverJob")
+                    .putString("serverProgress", "Server access revoked. Pair this TV again.").apply()
+                Log.w("Lobbycard", "Server sync needs pairing")
             } catch (e: Exception) {
                 failures++
                 Log.w("Lobbycard", "Server sync retry: ${e.javaClass.simpleName}")
                 Wallpapers.prefs(c).edit().putString("serverProgress", "Server sync delayed. Retrying…").apply()
             } finally {
                 scheduled.set(false)
-                if (failures < 10) resume(c, minOf(60L, 2L shl failures))
-                else failures = 0
+                if (retry) {
+                    if (failures < 10) resume(c, minOf(60L, 2L shl failures))
+                    else failures = 0
+                }
             }
         }, delay, TimeUnit.SECONDS)
     }
@@ -48,7 +59,7 @@ internal object ServerSync {
         val id = p.getString("serverJob", null) ?: return
         val address = p.getString("address", "")!!
         val theme = Theme.valueOf(p.getString("theme", "COLOR")!!)
-        val job = Server(address, theme).job()
+        val job = Server(address, theme, token = ServerTokens.get(c, address)).job()
         if (job.optString("id") != id) {
             p.edit().remove("serverJob").putString("serverProgress", "Server job replaced. Cached titles kept.").apply()
             return
