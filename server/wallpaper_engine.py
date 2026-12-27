@@ -13,6 +13,8 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+import look as looks
+
 load_dotenv()
 
 # ─────────────────────────────────────────────
@@ -297,24 +299,82 @@ def get_director(tmdb_id, is_movie):
 # ─────────────────────────────────────────────
 #  MDBLIST
 # ─────────────────────────────────────────────
-def get_mdblist_ratings(imdb_id):
+def parse_mdblist_ratings(data):
+    result = {}
+    for rating in data.get("ratings") or []:
+        src = str(rating.get("source")).lower()
+        try:
+            val = float(rating.get("value"))
+            if not 0 < val <= 100 or (src != "rogerebert" and int(rating.get("votes") or 0) <= 0):
+                continue
+        except (TypeError, ValueError):
+            continue
+        if src in ("tomatoes", "tomatoesaudience", "popcorn"):
+            key = "rt_critics" if src == "tomatoes" else "rt_audience"
+            result[key] = f"{int(val)}%"
+            if src == "tomatoes" and rating.get("fresh") == 1:
+                result["rt_certified"] = True
+        elif src in ("imdb", "letterboxd", "tmdb", "trakt", "metacritic",
+                     "rogerebert", "myanimelist"):
+            result[src] = str(rating["value"])
+    try:
+        value = float(data.get("score"))
+    except (TypeError, ValueError):
+        return result
+    if 0 < value <= 100:
+        result["score"] = f"{value / 10:.1f}"
+    return result
+
+
+def verified_hot_movies():
+    """MDBList exposes the award via Kometa's list, not the popcorn score."""
+    ids = set()
+    cursor = ""
+    try:
+        while True:
+            response = requests.get("https://api.mdblist.com/lists/k0meta/verifiedhotmovies/items",
+                                    params={"apikey": MDBLIST_API_KEY, "extended": "ids_only",
+                                            "limit": 1000, "cursor": cursor}, timeout=8)
+            page = response.json()
+            ids.update(int(movie["tmdb"]) for movie in page["movies"] if movie.get("tmdb"))
+            next_cursor = page.get("pagination", {}).get("next_cursor")
+            if not next_cursor or next_cursor == cursor:
+                return ids
+            cursor = next_cursor
+    except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
+        print(f"[MDBList] Verified Hot unavailable: {type(exc).__name__}")
+        return set()
+
+
+def batch_ratings(memory):
+    """Refresh pre-award cache entries once. Share one award list across the batch."""
+    verified = None
+
+    def lookup(imdb_id, tmdb_id, is_movie):
+        nonlocal verified
+        if not imdb_id or not MDBLIST_API_KEY:
+            return {}
+        entry = memory.get(imdb_id, {})
+        ratings = dict(entry.get("ratings") or {})
+        if not ratings or entry.get("ratings_version") != 2:
+            ratings = get_mdblist_ratings(imdb_id, is_movie)
+        ratings.pop("rt_verified", None)
+        if is_movie and int((ratings.get("rt_audience") or "0").rstrip("%")) >= 80:
+            if verified is None:
+                verified = verified_hot_movies()
+            if tmdb_id in verified:
+                ratings["rt_verified"] = True
+        return ratings
+    return lookup
+
+
+def get_mdblist_ratings(imdb_id, is_movie=True):
     if not MDBLIST_API_KEY or not imdb_id:
         return {}
-    # Try memory cache first to save API calls
-    if os.path.exists(MEMORY_FILE):
-        try:
-            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-                mem = json.load(f)
-            if imdb_id in mem and mem[imdb_id].get("ratings"):
-                cached_ratings = mem[imdb_id]["ratings"]
-                if any(cached_ratings.values()):
-                    print(f"[MDBList] Using cached ratings for {imdb_id}")
-                    return cached_ratings
-        except Exception:
-            pass
     try:
+        media = "movie" if is_movie else "show"
         r = requests.get(
-            f"https://mdblist.com/api/?apikey={MDBLIST_API_KEY}&i={imdb_id}", timeout=8
+            f"https://api.mdblist.com/imdb/{media}/{imdb_id}", params={"apikey": MDBLIST_API_KEY}, timeout=8
         )
         if r.status_code != 200:
             print(f"[MDBList] HTTP {r.status_code} for {imdb_id}")
@@ -323,25 +383,7 @@ def get_mdblist_ratings(imdb_id):
         if data.get("error"):
             print(f"[MDBList] API error for {imdb_id}")
             return {}
-        result = {}
-        for rating in data.get("ratings", []):
-            src = rating.get("source", "").lower()
-            val = rating.get("value")
-            votes = rating.get("votes", 0)
-            if not val or votes == 0:
-                continue
-            if src == "imdb":
-                result["imdb"] = str(val)
-            elif src == "letterboxd":
-                result["letterboxd"] = str(val)
-            elif src == "tomatoes":
-                result["rt_critics"] = f"{int(val)}%"
-            elif src == "tomatoesaudience":
-                result["rt_audience"] = f"{int(val)}%"
-            elif src == "tmdb":
-                result["tmdb"] = str(val)
-            elif src == "trakt":
-                result["trakt"] = str(val)
+        result = parse_mdblist_ratings(data)
         if not result:
             print(f"[MDBList] No ratings for {imdb_id}")
         return result
@@ -389,7 +431,7 @@ LEFT_MIDPOINT = 0.50
 LEFT_ROTATION = 0
 
 
-def make_gradient_overlay(w, h):
+def make_gradient_overlay(w, h, strength=100):
     sw, sh = w // 4, h // 4
     xs = np.arange(sw, dtype=np.float32)
     ys = np.arange(sh, dtype=np.float32)
@@ -425,7 +467,7 @@ def make_gradient_overlay(w, h):
     left_alpha = np.clip(1.0 - raw_l**p_l, 0.0, 1.0)
 
     combined = 1.0 - (1.0 - left_alpha) * (1.0 - bottom_alpha)
-    combined = np.clip(combined, 0.0, 1.0)
+    combined = np.clip(combined * max(0.0, strength) / 100.0, 0.0, 1.0)
     alpha_u8 = (combined * 255).astype(np.uint8)
     zeros = np.zeros_like(alpha_u8)
     rgba = np.stack([zeros, zeros, zeros, alpha_u8], axis=-1)
@@ -436,14 +478,17 @@ def make_gradient_overlay(w, h):
 # ─────────────────────────────────────────────
 #  CANVAS BUILDERS (one per variant)
 # ─────────────────────────────────────────────
-def create_color_canvas(image):
+def create_color_canvas(image, look=None):
+    look = looks.normalized(look)
+    grain = look["grain"]
     bg = image.convert("RGB").resize((CANVAS_W, CANVAS_H), Image.LANCZOS)
     bg = bg.filter(ImageFilter.GaussianBlur(radius=BLUR_RADIUS))
     bg_arr = np.array(bg).astype(np.float32)
     bg_arr *= CANVAS_DARKEN
-    noise = (np.random.default_rng().random(bg_arr.shape, dtype=np.float32) * 2 - 1) * DITHER_STRENGTH
-    bg_arr = np.clip(bg_arr + noise, 0, 255).astype(np.uint8)
-    return Image.fromarray(bg_arr, mode="RGB")
+    if grain:
+        noise = (np.random.default_rng().random(bg_arr.shape, dtype=np.float32) * 2 - 1) * grain
+        bg_arr = np.clip(bg_arr + noise, 0, 255)
+    return Image.fromarray(bg_arr.astype(np.uint8), mode="RGB")
 
 
 def build_vignette_mask(h, w):
@@ -462,8 +507,8 @@ def build_canvas_DARK(original):
     return Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 255))
 
 
-def build_canvas_COLOR(original):
-    c = create_color_canvas(original)
+def build_canvas_COLOR(original, look=None):
+    c = create_color_canvas(original, look)
     return c.convert("RGBA")
 
 
@@ -569,51 +614,26 @@ def _load_icon(source):
     return None
 
 
-def draw_rating_badge(canvas, x, y, source, value):
-    if not value:
-        return x
-    label_map = {
-    "imdb": "IMDB",
-    "letterboxd": "Letterboxd",
-    "rt_critics": "Rotten Tomatoes",
-    "rt_audience": "RT Audience",
-    "tmdb": "TMDB",
-    "trakt": "Trakt",
-    "rt1": "Rotten Tomatoes",
-    "rt2": "Rotten Tomatoes",
-    "rt3": "Rotten Tomatoes",
-    "rt4": "Rotten Tomatoes",
-    }
-    label = label_map.get(source, source.upper())
-    f_score = font("medium", 60)
-    f_label = font("light", 42)
-    dummy = ImageDraw.Draw(canvas)
-    score_w = int(dummy.textlength(value, font=f_score))
-    label_w = int(dummy.textlength(label, font=f_label))
-    text_w = max(score_w, label_w)
-    icon_margin = 24
-    icon_size = BADGE_H - icon_margin * 2
-    icon_to_text = 32
-    right_pad = 44
-    badge_w = icon_margin + icon_size + icon_to_text + text_w + right_pad
+def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size):
+    f_score = font("medium", round(60 * scale))
+    icon_img = _load_icon(logo)
+    tx = round((115 if compact else 165) * scale)
+    badge_w = round(width * scale)
+    height = round(BADGE_H * scale)
     # Extend the sample past the glass edge so the blur includes nearby artwork.
     pad = 90
-    sample = canvas.crop((x-pad, y-pad, x+badge_w+pad, y+BADGE_H+pad))
+    sample = canvas.crop((x-pad, y-pad, x+badge_w+pad, y+height+pad))
     badge_layer = sample.filter(ImageFilter.GaussianBlur(30)).crop(
-        (pad, pad, pad+badge_w, pad+BADGE_H)
+        (pad, pad, pad+badge_w, pad+height)
     ).convert("RGB")
-    bounds = (0, 0, badge_w-1, BADGE_H-1)
+    bounds = (0, 0, badge_w-1, height-1)
     mask = Image.new("L", badge_layer.size)
-    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=BADGE_R, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=round(BADGE_R * scale), fill=255)
     glass = ImageDraw.Draw(badge_layer, "RGBA")
     glass.rectangle(bounds, fill=(255, 255, 255, 38))
     bd = ImageDraw.Draw(badge_layer)
-    ix0, iy0 = icon_margin, icon_margin
-    ix1, iy1 = icon_margin + icon_size, icon_margin + icon_size
-    icon_img = _load_icon(source)
     if icon_img:
-        inner_pad = 14
-        max_side = icon_size - inner_pad * 2
+        max_side = (68 if compact else 81) * scale
         ratio = min(max_side / icon_img.width, max_side / icon_img.height)
         sized = icon_img.resize(
             (int(icon_img.width * ratio), int(icon_img.height * ratio)), Image.LANCZOS
@@ -621,55 +641,80 @@ def draw_rating_badge(canvas, x, y, source, value):
         badge_layer.paste(
             sized,
             (
-                ix0 + (icon_size - sized.width) // 2,
-                iy0 + (icon_size - sized.height) // 2,
+                int((58 if compact else 78.5) * scale - sized.width / 2),
+                (height - sized.height) // 2,
             ),
             sized,
         )
-    else:
-        abbrev = {"imdb": "IMDb", "rt": "RT", "tmdb": "TMDB"}.get(source, "?")
-        bd.text(
-            (ix0 + icon_size // 2, iy0 + icon_size // 2),
-            abbrev,
-            font=font("medium", 48),
-            fill=(255, 255, 255, 230),
-            anchor="mm",
-        )
-    tx = icon_margin + icon_size + icon_to_text
-    ty_score = iy0
-    ty_label = iy1 - 50
+    offset = (name_size - (36 if compact else 42)) / 2
+    ty_score = round((24 - offset if label else 42.5) * scale)
     bd.text((tx, ty_score), value, font=f_score, fill=(255, 255, 255, 255))
-    bd.text((tx, ty_label), label, font=f_label, fill=(200, 200, 200, 255))
+    if label:
+        f_label = font("light", round(name_size * scale))
+        # Pillow positions text from the ascender, so smaller names need a lower origin.
+        ty_label = round((83 - offset) * scale)
+        bd.text((tx, ty_label), label, font=f_label, fill=(200, 200, 200, 255))
     canvas.paste(badge_layer, (x, y), mask)
-    return x + badge_w + BADGE_GAP
+    return x + badge_w
 
 
-def draw_rt_badge(canvas, x, y, rt_critics, rt_audience):
+def rt_logo(rt_critics, rt_audience, certified=False, verified=False):
+    """Use award metadata independently of the regular 60% threshold."""
     def parse_pct(s):
         try:
             return int(str(s).replace("%", "").strip())
-        except:
+        except ValueError:
             return None
 
     critics_val = parse_pct(rt_critics)
     audience_val = parse_pct(rt_audience)
-    critics_fresh = critics_val is not None and critics_val >= 60
-    audience_fresh = audience_val is not None and audience_val >= 60
-    if critics_fresh and audience_fresh:
-        icon_key = "rt1"
-    elif critics_fresh and not audience_fresh:
-        icon_key = "rt2"
-    elif not critics_fresh and audience_fresh:
-        icon_key = "rt3"
-    else:
-        icon_key = "rt4"
-    audience_str = f"{audience_val}%" if audience_val is not None else "N/A"
-    value = (
-        f"{critics_val}% - {audience_str}"
-        if critics_val is not None
-        else f"N/A - {audience_str}"
-    )
-    return draw_rating_badge(canvas, x, y, icon_key, value)
+    tomato = "certified" if certified else "fresh" if (critics_val or 0) >= 60 else "rotten"
+    popcorn = "verified" if verified else "hot" if (audience_val or 0) >= 60 else "stale"
+    if critics_val is None:
+        return f"rt-{popcorn}"
+    if audience_val is None:
+        return f"rt-{tomato}"
+    if certified or verified:
+        return f"rt-{tomato}-{popcorn}"
+    return f"rt{1 + 2 * (critics_val < 60) + (audience_val < 60)}"
+
+
+def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
+                 rating_labels=True, rating_label_size=100):
+    values = dict(ratings)
+    if tmdb_rating:
+        values["tmdb"] = str(tmdb_rating)
+    elif values.get("tmdb"):
+        values["tmdb"] = f"{float(values['tmdb']) / 10:.1f}"
+    critics, audience = values.get("rt_critics"), values.get("rt_audience")
+    if critics or audience:
+        values["rt"] = f"{critics or 'N/A'} - {audience or 'N/A'}"
+    visible = [key for key in order if values.get(key)]
+    if not visible:
+        return x, 0
+    compact = len(visible) > 6
+    gap = 16 if compact else BADGE_GAP
+    draw = ImageDraw.Draw(canvas)
+    score_font = font("medium", 60)
+    name_size = int((36 if compact else 42) * rating_label_size / 100 + 0.5)
+    label_font = font("light", name_size) if rating_labels else None
+    badges = []
+    for key in visible:
+        label = ("IMDB" if key == "imdb" else looks.RATING_LABELS[key]) if rating_labels else ""
+        logo = key
+        if key in ("rt", "rt_critics", "rt_audience"):
+            logo = rt_logo(None if key == "rt_audience" else critics, None if key == "rt_critics" else audience,
+                           values.get("rt_certified"), values.get("rt_verified"))
+        name_width = draw.textlength(label, font=label_font) if label else 0
+        text_w = max(draw.textlength(values[key], font=score_font), name_width)
+        badges.append((key, values[key], label, logo, int(text_w) + (139 if compact else 209)))
+    natural_width = sum(row[-1] for row in badges) + gap * (len(badges) - 1)
+    scale = min(rating_size / 100, (canvas.width - 2 * x) / natural_width)
+    for i, badge in enumerate(badges):
+        if i:
+            x += round(gap * scale)
+        x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size)
+    return x, round(BADGE_H * scale)
 
 
 # ─────────────────────────────────────────────
@@ -694,6 +739,7 @@ def render_on_canvas(
     logo_path,
     background_dir,
     output_name=None,
+    look=None,
 ):
     """
     Draws all text, badges, logo onto a pre-built canvas.
@@ -827,32 +873,11 @@ def render_on_canvas(
 
     # ── RATING BADGES ────────────────────────────────────────────────
     BADGE_Y = BADGE_BOTTOM - BADGE_H
-    bx = LEFT
-    if is_movie:
-        if ratings.get("imdb"):
-            bx = draw_rating_badge(canvas, bx, BADGE_Y, "imdb", ratings["imdb"])
-        if ratings.get("letterboxd"):
-            bx = draw_rating_badge(
-                canvas, bx, BADGE_Y, "letterboxd", ratings["letterboxd"]
-            )
-        if ratings.get("rt_critics"):
-            bx = draw_rt_badge(
-                canvas, bx, BADGE_Y, ratings["rt_critics"], ratings.get("rt_audience")
-            )
-    else:
-        if ratings.get("imdb"):
-            bx = draw_rating_badge(canvas, bx, BADGE_Y, "imdb", ratings["imdb"])
-        if tmdb_rating:
-            bx = draw_rating_badge(canvas, bx, BADGE_Y, "tmdb", str(tmdb_rating))
-        if ratings.get("rt_critics"):
-            bx = draw_rt_badge(
-                canvas, bx, BADGE_Y, ratings["rt_critics"], ratings.get("rt_audience")
-            )
-        if ratings.get("trakt"):
-            bx = draw_rating_badge(canvas, bx, BADGE_Y, "trakt", ratings["trakt"])
-
-    if bx == LEFT:
-        TAG_BOTTOM -= BADGE_H + 41
+    style = looks.normalized(look)
+    _, height = draw_ratings(canvas, LEFT, BADGE_Y, ratings, tmdb_rating,
+                             style["ratings"]["movie" if is_movie else "tv"], style["ratingSize"],
+                             style["ratingLabels"], style["ratingLabelSize"])
+    TAG_BOTTOM += height - BADGE_H if height else -(BADGE_H + 41)
     # ── TAGLINE ──────────────────────────────────────────────────────
     max_tag_w = int(CANVAS_W * 0.45)
     tag_sizes = [79, 65, 52]
@@ -967,7 +992,9 @@ def process_item(
     director,
     theme=None,
     output_name=None,
+    look=None,
 ):
+    look = looks.normalized(look)
     # Download backdrop once
     r = requests.get(image_url, timeout=10)
     if r.status_code != 200:
@@ -981,13 +1008,14 @@ def process_item(
 
     # Compute shift once
     shift = compute_shift(original)
-    shrunk_w = int(CANVAS_W * BACKDROP_SCALE)
-    shrunk_h = int(CANVAS_H * BACKDROP_SCALE)
+    scale = look["backdropScale"]
+    shrunk_w = int(CANVAS_W * scale)
+    shrunk_h = int(CANVAS_H * scale)
     backdrop = resize_to_fill(original.convert("RGBA"), CANVAS_W, CANVAS_H)
     enhancer = ImageEnhance.Brightness(backdrop.convert("RGB"))
     backdrop = enhancer.enhance(0.65).convert("RGBA")
     backdrop_small = backdrop.resize((shrunk_w, shrunk_h), Image.LANCZOS)
-    grad_overlay = make_gradient_overlay(shrunk_w, shrunk_h)
+    grad_overlay = make_gradient_overlay(shrunk_w, shrunk_h, look["gradient"])
     backdrop_small.paste(grad_overlay, (0, 0), grad_overlay)
     mask = build_vignette_mask(shrunk_h, shrunk_w)
     backdrop_small.putalpha(mask)
@@ -997,6 +1025,7 @@ def process_item(
 
     common_args = dict(
         output_name=output_name,
+        look=look,
         title=title,
         is_movie=is_movie,
         genre=genre,
@@ -1022,7 +1051,7 @@ def process_item(
             saved_files["dark"] = f
 
     if VARIANT_COLOR and theme in (None, "COLOR"):
-        canvas = build_canvas_COLOR(original)
+        canvas = build_canvas_COLOR(original, look)
         canvas.paste(backdrop_small, (offset_x, 0), backdrop_small)
         f = render_on_canvas(canvas, background_dir=DIR_COLOR, **common_args)
         if f:
@@ -1635,8 +1664,11 @@ def generation_sources():
 
 
 def run_generation(batch_size=None, family_only=False, source_id=None, titles=None, theme=None,
-                   published=None, cancelled=None):
+                   published=None, cancelled=None, look=None):
+    active_look = looks.normalized(look) if look is not None else looks.load_look()
+    style_hash = looks.look_hash(active_look)
     memory = load_memory()
+    ratings_for = batch_ratings(memory)
     excluded = load_excluded_titles()
 
     # entries created before retention existed: give them a grace period instead of expiring instantly
@@ -1740,7 +1772,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             if family_only and not is_family_certification(certification):
                 print(f"[Skip] Not family rated ({certification or 'unrated'}): {title}")
                 continue
-            ratings       = get_mdblist_ratings(imdb_id) if imdb_id else {}
+            ratings = ratings_for(imdb_id, tmdb_id, is_movie)
 
             rating_count = sum(1 for k in ["imdb","letterboxd","rt_critics","tmdb","trakt"] if ratings.get(k))
             if titles is None and (not imdb_id or rating_count < 2):
@@ -1748,7 +1780,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 continue
 
             cache_key         = imdb_id or index.get((tmdb_id, is_movie)) or f"tmdb_{media_type}_{tmdb_id}"
-            r_hash            = ratings_hash(ratings)
+            r_hash            = "badges3|" + ratings_hash(ratings) + ("|" + style_hash if style_hash else "")
             cached            = memory.get(cache_key, {})
             hashes = dict(cached.get("theme_hashes", {}))
             if "theme_hashes" not in cached:
@@ -1787,6 +1819,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 imdb_id       = imdb_id,
                 ratings       = ratings,
                 director      = details.get("director"),
+                look          = active_look,
             )
 
             if not saved_files:
@@ -1801,6 +1834,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 "ratings_hash":   r_hash,
                 "theme_hashes":   {**hashes, **dict.fromkeys(saved_files, r_hash)},
                 "ratings":        ratings,
+                "ratings_version": 2,
                 # fields app.py needs
                 "year":           details["year"],
                 "genre":          details["genre"],
@@ -1846,13 +1880,14 @@ if __name__ == "__main__":
         if args.tvids: all_entries.extend([(i, False) for i in args.tvids])
         print(f"\n[Manual Mode] {len(all_entries)} IDs\n")
         memory = load_memory()
+        ratings_for = batch_ratings(memory)
         for tmdb_id, is_movie in all_entries:
             details = get_tmdb_details(tmdb_id, is_movie)
             title   = details["title"]
             media_type    = "movie" if is_movie else "tv"
             imdb_id       = get_imdb_id(media_type, tmdb_id)
             certification = get_movie_certification(tmdb_id) if is_movie else get_tv_certification(tmdb_id)
-            ratings       = get_mdblist_ratings(imdb_id) if imdb_id else {}
+            ratings       = ratings_for(imdb_id, tmdb_id, is_movie)
             runtime       = details["runtime"]
             process_item(
                 image_url=f"{TMDB_IMG_BASE}{details['backdrop_path']}",

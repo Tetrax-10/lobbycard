@@ -7,6 +7,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import access
 import gallery
+import look
 from wallpaper_engine import load_memory, is_family_certification
 
 app = Flask(__name__)
@@ -20,6 +21,21 @@ app.register_blueprint(gallery.app)
 @app.get("/health")
 def health():
     return jsonify(ok=True)
+
+
+@app.get("/api/look")
+def get_look():
+    return jsonify(look.load_look())
+
+
+@app.route("/api/look", methods=["PUT", "POST"])
+def update_look():
+    body = request.get_json(silent=True)
+    try:
+        saved = look.save_look(look.normalize_look(body, strict=True))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(saved)
 
 
 def requested_theme():

@@ -7,8 +7,6 @@ import kotlin.math.*
 internal object Backdrop {
     const val WIDTH = 3840
     const val HEIGHT = 2160
-    private const val W = 3456
-    private const val H = 1944
 
     // Three box passes approximate a Gaussian at the reduced working resolution.
     private fun blur(data: IntArray, width: Int, height: Int, radius: Int) {
@@ -78,7 +76,7 @@ internal object Backdrop {
 
     // Keep fractional channel values until the final grain pass. An 8-bit
     // intermediate here turns near-black gradients into large flat patches.
-    private fun wash(source: Bitmap, target: Bitmap) {
+    private fun wash(source: Bitmap, target: Bitmap, grain: Int) {
         val w = 480
         val h = 270
         val p = thumbnail(source, w, h)
@@ -92,7 +90,9 @@ internal object Backdrop {
         // so isolated red/green/blue specks don't stand out on HD screens.
         val neutral = if (width == 1920) IntArray(strip.size) else null
         val row = IntArray(w)
-        var seed = kotlin.random.Random.nextInt(1, Int.MAX_VALUE)
+        val hdGrain = if (grain > 0) Math.round(grain * 5f / 14f).coerceAtLeast(1) else 0
+        // Stable texture while comparing adjacent slider positions.
+        var seed = if (width == 960) 17 else kotlin.random.Random.nextInt(1, Int.MAX_VALUE)
         for (top in 0 until target.height step 32) {
             val height = min(32, target.height - top)
             strip.fill(Color.BLACK)
@@ -113,13 +113,17 @@ internal object Backdrop {
                         val start = if (i < 0) step / 2 else 0
                         val end = if (i == w - 1) step / 2 else step
                         for (u in start until end) {
-                            // Independent uniform noise per output pixel/channel, ±14 like Pillow.
+                            // Independent uniform noise per output pixel/channel.
                             seed = seed xor (seed shl 13)
                             seed = seed xor (seed ushr 17)
                             seed = seed xor (seed shl 5)
-                            val noise = if (neutral == null) ((seed ushr 16) * 28 shr 8) - 14 * 256
-                            else {
-                                if (channel == 0) neutral[dst] = ((seed ushr 16) * 10 shr 8) - 5 * 256
+                            val noise = if (neutral == null) {
+                                (((seed ushr 16) * (2 * grain)) shr 8) - grain * 256
+                            } else {
+                                if (channel == 0) {
+                                    neutral[dst] =
+                                        (((seed ushr 16) * (2 * hdGrain)) shr 8) - hdGrain * 256
+                                }
                                 neutral[dst]
                             }
                             val value = max(0, (left + u * delta + noise) shr 8)
@@ -134,42 +138,46 @@ internal object Backdrop {
     }
 
     // Alpha controls the crossfade; RGB controls the dark gradient on the artwork.
-    private fun mask(): Bitmap {
-        val w = W / 2
-        val h = H / 2
+    private fun mask(w: Int, h: Int, look: Look, divisor: Int): Bitmap {
         val horizontal = DoubleArray(w) { (it / (w * .3)).coerceAtMost(1.0).pow(2.5) }
-        val vertical = DoubleArray(h) { ((h - it - 100) / (h * .3)).coerceIn(0.0, 1.0).pow(2.5) }
+        val vertical = DoubleArray(h) { ((h - it - 200 / divisor) / (h * .3)).coerceIn(0.0, 1.0).pow(2.5) }
         val p = IntArray(w * h) { i ->
             (min(horizontal[i % w], vertical[i / w]) * 65535).toInt()
         }
-        blur(p, w, h, 40)
+        blur(p, w, h, 80 / divisor)
         for (i in p.indices) {
             val light = min(1f, (i % w) / (w * .5f)) * min(1f, (h - i / w) / (h * .6f))
-            val v = (light * .65f * 255).toInt()
+            val v = (look.artworkLight(light) * .65f * 255).toInt()
             p[i] = Color.argb(p[i] / 257, v, v, v)
         }
         return Bitmap.createBitmap(p, w, h, Bitmap.Config.ARGB_8888)
     }
 
-    fun draw(target: Bitmap, source: Bitmap, theme: Theme) {
-        if (theme == Theme.COLOR) wash(source, target) else target.eraseColor(Color.BLACK)
+    fun draw(target: Bitmap, source: Bitmap, theme: Theme, look: Look = Look.DEFAULT) {
+        if (theme == Theme.COLOR) wash(source, target, look.grain) else target.eraseColor(Color.BLACK)
         val canvas = Canvas(target)
         canvas.scale(target.width.toFloat() / WIDTH, target.height.toFloat() / HEIGHT)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        val offset = WIDTH - W + shift(source)
-        val scale = max(W.toFloat() / source.width, H.toFloat() / source.height)
+        val w = (WIDTH * look.backdropScale).roundToInt().coerceIn(1, WIDTH)
+        val h = (HEIGHT * look.backdropScale).roundToInt().coerceIn(1, HEIGHT)
+        val offset = WIDTH - w + shift(source)
+        val scale = max(w.toFloat() / source.width, h.toFloat() / source.height)
         val matrix = Matrix().apply {
             setScale(scale, scale)
-            postTranslate(offset + (W - source.width * scale) / 2, (H - source.height * scale) / 2)
+            postTranslate(offset + (w - source.width * scale) / 2, (h - source.height * scale) / 2)
         }
         val artwork = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         artwork.setLocalMatrix(matrix)
-        val fade = mask()
+        val divisor = if (target.width == 960) 4 else 2
+        val fade = mask(w / divisor, h / divisor, look, divisor)
         val shading = BitmapShader(fade, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        shading.setLocalMatrix(Matrix().apply { setScale(2f, 2f); postTranslate(offset.toFloat(), 0f) })
+        shading.setLocalMatrix(Matrix().apply {
+            setScale(divisor.toFloat(), divisor.toFloat())
+            postTranslate(offset.toFloat(), 0f)
+        })
         // Both shaders are premultiplied: multiply RGB and alpha before blending onto the wash.
         paint.shader = ComposeShader(artwork, shading, PorterDuff.Mode.MULTIPLY)
-        canvas.drawRect(offset.toFloat(), 0f, WIDTH.toFloat(), H.toFloat(), paint)
+        canvas.drawRect(offset.toFloat(), 0f, WIDTH.toFloat(), h.toFloat(), paint)
         fade.recycle()
     }
 }

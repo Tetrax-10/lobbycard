@@ -1,0 +1,235 @@
+"""Look profile tests. Run from server/ with python -m unittest."""
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import access
+import app
+import gallery
+import look
+import wallpaper_engine as engine
+
+
+class LookTests(unittest.TestCase):
+    def test_mdblist_values_and_legacy_cache_refresh(self):
+        data = {"score": 91, "score_average": 93, "ratings": [
+            {"source": "rogerebert", "value": 4.0, "votes": None},
+            {"source": "metacritic", "value": 96, "votes": 41},
+            {"source": "metacriticuser", "value": 9, "votes": 71},
+            {"source": "myanimelist", "value": 8.7, "votes": 400},
+            {"source": "tomatoes", "value": 77, "votes": 100, "fresh": 1},
+            {"source": "popcorn", "value": 98, "votes": 100},
+        ]}
+        expected = {"score": "9.1", "rogerebert": "4.0",
+                    "metacritic": "96", "myanimelist": "8.7", "rt_audience": "98%",
+                    "rt_critics": "77%", "rt_certified": True}
+        with patch.object(engine, "MDBLIST_API_KEY", "test"), \
+             patch.object(engine, "verified_hot_movies", return_value={1}) as verified, \
+             patch.object(engine.requests, "get") as fetch:
+            fetch.return_value.status_code = 200
+            fetch.return_value.json.return_value = data
+            memory = {"tt1": {"ratings": {"imdb": "8"}}}
+            lookup = engine.batch_ratings(memory)
+            self.assertEqual(lookup("tt1", 1, True), {**expected, "rt_verified": True})
+            memory["tt2"] = {"ratings": expected, "ratings_version": 2}
+            self.assertEqual(lookup("tt2", 2, True), expected)
+            self.assertEqual(lookup("tt2", 1, False), expected)
+            self.assertEqual(fetch.call_count, 1)
+            verified.assert_called_once()
+
+    def test_rating_strip_order_skips_missing_scores_and_fits_all_providers(self):
+        ratings = {"rt_audience": "93%", "imdb": "8.5", "myanimelist": "8.7"}
+        canvas = engine.Image.new("RGB", (3840, 480))
+        with patch.object(engine, "draw_rating_badge", return_value=1) as draw:
+            engine.draw_ratings(canvas, 0, 0, ratings, None, ["rt_critics", "myanimelist", "rt_audience"])
+            self.assertEqual([call.args[3] for call in draw.call_args_list], ["myanimelist", "rt_audience"])
+            engine.draw_ratings(canvas, 0, 0, ratings, None, ["rt"])
+            self.assertEqual(draw.call_args.args[4], "N/A - 93%")
+        order = [key for key in look.RATING_KEYS if key != "rt"]
+        scores = dict.fromkeys(order, "10.0")
+        scores.update(rt_critics="100%", rt_audience="100%")
+        end, height = engine.draw_ratings(canvas, 230, 100, scores, 10, order, 130)
+        self.assertLessEqual(end, 3610 + len(order))
+        self.assertLessEqual(height, 204)
+        self.assertGreater(end, 2400)
+
+    def test_provider_name_size_only_affects_visible_names(self):
+        self.assertEqual(look.RATING_LABELS["score"], "MDBList")
+        self.assertTrue(look.normalize_look({"ratingSize": 120})["ratingLabels"])
+        self.assertEqual(look.normalize_look({"ratingLabelSize": 45})["ratingLabelSize"], 70)
+
+        def render(visible, size):
+            image = engine.Image.new("RGB", (3840, 480))
+            end, height = engine.draw_ratings(image, 230, 100, {"letterboxd": "4.2"}, None,
+                                              ["letterboxd"], 100, visible, size)
+            self.assertEqual(height, 157)
+            return end, image
+
+        small, _ = render(True, 70)
+        large, _ = render(True, 130)
+        hidden, image = render(False, 70)
+        self.assertLess(hidden, small)
+        self.assertLess(small, large)
+        self.assertEqual(image, render(False, 130)[1])
+
+    def test_logo_bands_and_frosted_box_size(self):
+        self.assertEqual(engine.rt_logo("59%", None), "rt-rotten")
+        self.assertEqual(engine.rt_logo(None, "60%"), "rt-hot")
+        self.assertEqual(engine.rt_logo("89%", "98%"), "rt1")
+        self.assertEqual(engine.rt_logo("77%", "59%", certified=True), "rt-certified-stale")
+        self.assertEqual(engine.rt_logo("77%", "88%", True, True), "rt-certified-verified")
+        for a in (None, 59, 60, 90):
+            for b in (None, 59, 60, 90):
+                if a or b:
+                    self.assertIsNotNone(engine._load_icon(engine.rt_logo(a, b, a == 90, b == 90)))
+        for size, h in ((70, 110), (100, 157), (130, 204)):
+            canvas = engine.Image.new("RGB", (3840, 480))
+            _, height = engine.draw_ratings(canvas, 230, 100, {"imdb": "8.3"}, None, ["imdb"], size)
+            self.assertEqual(height, h)
+            self.assertEqual(canvas.getbbox()[3], 100 + h)
+
+    def test_extended_providers_and_split_preferences_are_independent(self):
+        movie = ["myanimelist", "rt_audience", "metacritic", "rogerebert", "score", "rt_critics"]
+        profile = look.normalize_look({"ratings": {"movie": movie + ["rt"]}}, strict=True)
+        self.assertEqual(look.rating_order(profile, True), movie)
+        self.assertTrue(profile["ratings"]["splitMovieRt"])
+        self.assertEqual(look.rating_order(profile, False), look.DEFAULT_LOOK["ratings"]["tv"])
+        profile["ratings"]["movie"] = []
+        self.assertEqual(look.normalize_look(profile, strict=True), profile)
+        with self.assertRaises(ValueError):
+            look.normalize_look({"ratings": {"splitTvRt": "yes"}}, strict=True)
+
+    def test_defaults_preserve_existing_appearance(self):
+        self.assertEqual(look.normalize_look(), look.DEFAULT_LOOK)
+        self.assertEqual(look.look_hash(look.DEFAULT_LOOK), "")
+        custom = look.normalize_look({"backdropScale": 0.75, "grain": 24, "gradient": 140})
+        self.assertNotEqual(custom, look.DEFAULT_LOOK)
+        self.assertNotEqual(look.look_hash(custom), "")
+
+    def test_normalize_clamps_and_strict_validation_rejects_bad_input(self):
+        loose = look.normalize_look({
+            "backdropScale": 0.1, "grain": -5, "gradient": 999,
+            "ratings": {"movie": ["letterboxd", "imdb", "letterboxd", "bogus"], "tv": []},
+        })
+        self.assertEqual(loose["backdropScale"], 0.66)
+        self.assertEqual(look.normalize_look({"grain": 40})["grain"], 25)
+        self.assertEqual(look.normalize_look({"ratingSize": 50})["ratingSize"], 70)
+        self.assertEqual(loose["grain"], 0)
+        self.assertEqual(loose["gradient"], 200)
+        self.assertEqual(loose["ratings"]["movie"], ["letterboxd", "imdb"])
+        self.assertEqual(loose["ratings"]["tv"], [])
+        for bad in (
+            None, [], {"backdropScale": "big"}, {"grain": True},
+            {"gradient": 400}, {"ratings": {"movie": ["unknown"]}},
+            {"grain": 26}, {"backdropScale": 0.65}, {"ratingSize": 131},
+            {"ratingLabels": "off"}, {"ratingLabelSize": 69}, {"ratingLabelSize": 131},
+            {"ratings": {"tv": "imdb"}},
+        ):
+            with self.assertRaises(ValueError):
+                look.normalize_look(bad, strict=True)
+
+    def test_save_and_load_round_trip_and_corrupt_fallback(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "look.json"
+            with patch.object(look, "LOOK_FILE", str(path)):
+                saved = look.save_look({
+                    "backdropScale": 0.75, "grain": 22, "gradient": 130,
+                    "ratings": {"movie": ["letterboxd", "imdb"], "tv": ["trakt", "tmdb"]},
+                })
+                self.assertEqual(look.load_look(), saved)
+                path.write_text("{broken", encoding="utf-8")
+                self.assertEqual(look.load_look(), look.DEFAULT_LOOK)
+
+    def test_api_get_put_and_render_validation(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "look.json"
+            with patch.object(look, "LOOK_FILE", str(path)), \
+                 patch.object(access, "enabled", False):
+                client = app.app.test_client()
+                self.assertTrue(client.get("/api/status").get_json()["supportsLook"])
+                self.assertEqual(client.get("/api/look").get_json(), look.DEFAULT_LOOK)
+                update = {
+                    "backdropScale": 0.7, "grain": 20, "gradient": 150,
+                    "ratingLabels": False, "ratingLabelSize": 115,
+                    "ratings": {"movie": ["letterboxd", "imdb"], "tv": ["trakt", "imdb"]},
+                }
+                response = client.put("/api/look", json=update)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json(), look.normalize_look(update, strict=True))
+                self.assertEqual(client.get("/api/look").get_json(), response.get_json())
+                self.assertEqual(client.put("/api/look", json={"grain": 100}).status_code, 400)
+                self.assertEqual(client.put("/api/look", json=None).status_code, 400)
+
+                body = {"titles": ["movie/1"], "theme": "COLOR", "look": update}
+                with patch.object(gallery, "start_generation", return_value="job") as start:
+                    self.assertEqual(client.post("/api/render", json=body).status_code, 202)
+                    start.assert_called_once_with(
+                        False, titles=[(1, True)], theme="COLOR", label="TV selection",
+                        look=look.normalize_look(update, strict=True))
+                bad = {**body, "look": {"ratings": {"tv": ["nope"]}}}
+                self.assertEqual(client.post("/api/render", json=bad).status_code, 400)
+
+    def test_completed_tv_job_and_replay_keep_the_selected_look(self):
+        settings = look.normalize_look({"ratings": {"movie": ["letterboxd", "imdb"]}})
+        with TemporaryDirectory() as tmp, \
+             patch.object(gallery, "JOB_FILE", str(Path(tmp) / "job.json")), \
+             patch.object(gallery, "LAST_RUN_FILE", str(Path(tmp) / "last.json")), \
+             patch.object(gallery.threading, "Thread") as thread, \
+             patch.object(access, "enabled", False):
+            client = app.app.test_client()
+            def render(**kwargs):
+                self.assertEqual(kwargs["look"], settings)
+                kwargs["published"](dict(tmdb_id=1, is_movie=True))
+
+            with patch.object(gallery, "run_generation", side_effect=render):
+                for endpoint, body in [("/api/render", {"titles": ["movie/1"], "look": settings}),
+                                       ("/api/generate", {})]:
+                    self.assertEqual(client.post(endpoint, json=body).status_code, 202)
+                    gallery._run_generation(*thread.call_args.kwargs["args"])
+                    job = gallery.last_job()
+                    self.assertEqual(job["state"], "complete")
+                    self.assertEqual(job["look"], settings)
+
+    def test_generation_uses_look_and_invalidates_only_on_change(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            themes = {name: str(root / name) for name in ("COLOR", "DARK")}
+            for directory in themes.values():
+                Path(directory).mkdir()
+            with patch.object(engine, "DIR_COLOR", themes["COLOR"]), \
+                 patch.object(engine, "DIR_DARK", themes["DARK"]), \
+                 patch.object(engine, "MEMORY_FILE", str(root / "memory.json")), \
+                 patch.object(engine, "DATA_DIR", str(root)):
+                details = dict(title="New", backdrop_path="/test", release_date="", runtime=90,
+                               genre="", year="2026", tmdb_rating=7, tagline="", overview="")
+                memory = {}
+
+                def render(**kwargs):
+                    key = kwargs.get("look")
+                    self.assertIsNotNone(key)
+                    Path(engine.DIR_COLOR, "3.jpg").write_bytes(b"jpeg")
+                    return {"color": "3.jpg"}
+
+                custom = look.normalize_look({"backdropScale": 0.75})
+                with patch.object(engine, "load_memory", return_value=memory), \
+                     patch.object(engine, "save_memory", return_value=None), \
+                     patch.object(engine, "get_tmdb_details", return_value=details), \
+                     patch.object(engine, "get_imdb_id", return_value="3"), \
+                     patch.object(engine, "get_movie_certification", return_value="PG"), \
+                     patch.object(engine, "get_mdblist_ratings", return_value={}), \
+                     patch.object(engine, "process_item", side_effect=render) as process:
+                    engine.run_generation(titles=[(3, True)], theme="COLOR", look=custom)
+                    self.assertEqual(process.call_count, 1)
+                    self.assertEqual(process.call_args.kwargs["look"], custom)
+                    self.assertTrue(memory["3"]["theme_hashes"]["color"].endswith(
+                        "|" + look.look_hash(custom)))
+                    engine.run_generation(titles=[(3, True)], theme="COLOR", look=custom)
+                    self.assertEqual(process.call_count, 1)
+                    changed = look.normalize_look({"backdropScale": 0.75, "grain": 20})
+                    engine.run_generation(titles=[(3, True)], theme="COLOR", look=changed)
+                    self.assertEqual(process.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

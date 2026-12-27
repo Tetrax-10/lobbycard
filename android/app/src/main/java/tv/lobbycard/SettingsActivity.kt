@@ -5,12 +5,14 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -302,6 +304,9 @@ class SettingsActivity : Activity() {
             val metrics = resources.displayMetrics
             val widthPx = minOf(dp(width), metrics.widthPixels - dp(32))
             val maxHeight = maxMenuHeight()
+            // Pinned-only menus must not leave an empty scroll view in the D-pad path.
+            if (panel.childCount == 0 && top.visibility == View.VISIBLE && boxHeightDp == 0)
+                scroll.visibility = View.GONE
             setContentView(card)
             val fixed = when {
                 height > 0 -> height.coerceAtMost(maxHeight)
@@ -2051,7 +2056,9 @@ class SettingsActivity : Activity() {
             "Simple Icons · CC0 1.0. Trademarks belong to their respective owners.")
         group("Movie & TV data",
             "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-            "Movie, TV and anime data from Simkl. Trakt and Simkl marks belong to their owners.")
+            "Movie, TV and anime data from Simkl. Trakt and Simkl marks belong to their owners.",
+            "Ratings via MDBList. Verified Hot movie list by Kometa on MDBList.",
+            "Rotten Tomatoes®, Tomatometer® and Popcornmeter™ are trademarks of Fandango.")
         group("Lobbycard license", "Apache License 2.0")
         val done = button("Done")
         dialog.pin(done, 48, 10)
@@ -2241,6 +2248,248 @@ class SettingsActivity : Activity() {
     private var updateCheck: (() -> Unit)? = null
 
     // API 33+ registers an OnBackInvokedCallback only while the job is active.
+    private fun ratingControls(panel: CinemaColumn, hint: TextView, movie: Boolean,
+                               current: () -> Look, update: (Look) -> Unit) {
+        val split = ChoiceRow(this, "Rotten Tomatoes", listOf(false, true), current().splitRt(movie)) {
+            if (it) "Split" else "Combined"
+        }
+        panel.put(split, 48, 2)
+        val logos = Look.RATING_KEYS.associateWith { key ->
+            val asset = when (key) {
+                "rt" -> "rt1"
+                "rt_critics" -> "rt-fresh"
+                "rt_audience" -> "rt-hot"
+                else -> key
+            }
+            val bitmap = assets.open("icons/$asset.png").use { BitmapFactory.decodeStream(it) }
+            val factor = dp(24).toFloat() / maxOf(bitmap.width, bitmap.height)
+            BitmapDrawable(resources, bitmap).apply {
+                setBounds(0, 0, (bitmap.width * factor).toInt(), (bitmap.height * factor).toInt())
+            }
+        }
+        // Reuse four focusable slots. Focus follows the provider as it moves.
+        val slots = List(4) { navigation().also { panel.put(it, 48, 2) } }
+        var keys = current().rows(movie)
+        var first = 0
+        fun describe(index: Int) {
+            val key = keys[index]
+            val tip = when {
+                key == "myanimelist" && key !in current().ratings(movie) ->
+                    "OK  Auto includes anime in TMDB lists and shows available scores."
+                key in current().ratings(movie) -> "←  Move up     →  Move down     OK  Turn off"
+                else -> "OK  Turn on and add to the end"
+            }
+            hint.text = navHint("${index + 1} / ${keys.size}     $tip")
+        }
+        fun display(selected: String? = null) {
+            keys = current().rows(movie)
+            val index = if (selected == null) -1 else keys.indexOf(selected)
+            first = if (index < 0) 0 else first.coerceIn(index - slots.lastIndex, index)
+                .coerceIn(0, keys.size - slots.size)
+            val order = current().ratings(movie)
+            slots.forEachIndexed { slot, row ->
+                val key = keys[first + slot]
+                val name = Look.RATING_LABELS.getValue(key)
+                val active = key in order
+                val state = if (!active) "Off" else if (key == "myanimelist") "Auto" else "On"
+                row.text = if (state == "On") name else boxed(name, state)
+                row.alpha = if (active || row.isFocused) 1f else 0.52f
+                row.compoundDrawablePadding = dp(10)
+                row.setCompoundDrawablesRelative(logos[key], null, null, null)
+                row.contentDescription = if (active) "$name, $state. Left to move up, right to move down, OK to turn off."
+                    else "$name, Off. OK to turn on."
+            }
+            if (index >= 0) {
+                slots[index - first].requestFocus()
+                describe(index)
+            }
+        }
+        split.setOnFocusChangeListener { _, focused ->
+            if (focused) hint.text = navHint("← →  Combine scores or rank critics and audience separately.")
+        }
+        split.changed = {
+            update(current().setSplitRt(movie, split.choice))
+            display()
+        }
+        slots.forEachIndexed { slot, row ->
+            row.setOnFocusChangeListener { _, focused ->
+                row.alpha = if (focused || keys[first + slot] in current().ratings(movie)) 1f else 0.52f
+                if (focused) describe(first + slot)
+            }
+            row.setOnClickListener {
+                val key = keys[first + slot]
+                val order = current().ratings(movie)
+                update(current().rank(movie, key, if (key in order) 0 else order.size + 1))
+                display(key)
+            }
+            row.setOnKeyListener { _, code, event ->
+                val index = first + slot
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        val next = index + if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                        if (next !in keys.indices) return@setOnKeyListener false
+                        if (event.action == KeyEvent.ACTION_DOWN) display(keys[next])
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                            val key = keys[index]
+                            val moved = current().move(movie, key, if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                            if (moved != current()) {
+                                update(moved)
+                                display(key)
+                            }
+                        }
+                    }
+                    else -> return@setOnKeyListener false
+                }
+                true
+            }
+        }
+        display()
+    }
+
+    private enum class LookPage(val title: String) {
+        BACKDROP("Backdrop"), BOXES("Rating boxes"), MOVIES("Movie ratings"), TV("TV ratings")
+    }
+
+    private fun lookMenu(theme: Theme, card: CachedCard?, onSave: () -> Unit) {
+        val dialog = Menu("Look")
+        var draft = Look.load(this)
+        val sections = LookPage.entries
+        val category = ChoiceRow(this, "Edit", sections, sections.first()) { it.title }
+        val pages = FrameLayout(this)
+        val left = CinemaColumn(this).apply {
+            gravity = Gravity.TOP
+            put(category, 48)
+            put(pages, 250, 6)
+        }
+        val image = WallpaperPreview(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Live wallpaper preview"
+            Cinema.preview(this)
+        }
+        val caption = label("Preparing preview…", 13).apply {
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val right = CinemaColumn(this).apply {
+            addView(image, LinearLayout.LayoutParams(-1, -2))
+            put(caption, 28, 4)
+        }
+        val preview = LookPreview(this, image, caption, theme)
+        val content = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(left, LinearLayout.LayoutParams(dp(292), -1))
+            addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(24) })
+        }
+        dialog.pinTop(content, 306, 6)
+        val hint = label("", 13, muted)
+        dialog.pin(hint, 34, 4)
+        val save = button("Save look")
+        val reset = button("Reset to defaults")
+        val cancel = button("Cancel")
+        dialog.pin(LinearLayout(this).apply {
+            addView(save, LinearLayout.LayoutParams(dp(292), -1))
+            addView(reset, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(24) })
+            addView(cancel, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(10) })
+        }, 48, 4)
+
+        fun help(view: View, text: String) {
+            view.setOnFocusChangeListener { _, focused -> if (focused) hint.text = navHint(text) }
+        }
+        fun refreshPreview() {
+            val movie = when (category.choice) {
+                LookPage.BACKDROP -> null
+                LookPage.BOXES -> draft.movieRatings.isNotEmpty()
+                LookPage.MOVIES -> true
+                LookPage.TV -> false
+            }
+            preview.update(draft, movie)
+        }
+        fun page(section: LookPage): View {
+            val controls = CinemaColumn(this).apply { gravity = Gravity.TOP }
+            fun slider(title: String, range: IntRange, value: Int, unit: String, tip: String,
+                       change: (Int) -> Look): ChoiceRow<Int> {
+                val row = ChoiceRow(this, title, range.toList(), value, continuous = true) { "$it$unit" }
+                row.changed = {
+                    draft = change(row.choice)
+                    refreshPreview()
+                }
+                help(row, "← →  $tip")
+                controls.put(row, 48, 2)
+                return row
+            }
+            if (section == LookPage.BACKDROP) {
+                slider("Artwork size", 66..100, Math.round(draft.backdropScale * 100), "%",
+                    "Shrink toward the top right to reveal more background.") { draft.copy(backdropScale = it / 100f) }
+                slider("Gradient", 0..200, draft.gradient, "%",
+                    "Darken the left and bottom edges of the artwork.") { draft.copy(gradient = it) }
+                if (theme == Theme.COLOR) {
+                    slider("Grain", Look.MIN_GRAIN..Look.MAX_GRAIN, draft.grain, "", "Adjust the texture of the color background.") {
+                        draft.copy(grain = it)
+                    }
+                } else controls.put(label("Grain is available in COLOR.", 13, muted), 48, 2)
+            } else if (section == LookPage.BOXES) {
+                slider("Box size", Look.RATING_SIZES, draft.ratingSize, "%",
+                    "Resize rating boxes for movies and TV. Long rows shrink to fit.") { draft.copy(ratingSize = it) }
+                val names = ChoiceRow(this, "Provider names", listOf(true, false), draft.ratingLabels) {
+                    if (it) "On" else "Off"
+                }
+                controls.put(names, 48, 2)
+                help(names, "OK  Show or hide the provider name under each score. Logos stay visible.")
+                val size = slider("Name size", Look.RATING_SIZES, draft.ratingLabelSize, "%",
+                    "Resize the text below each score for movies and TV.") { draft.copy(ratingLabelSize = it) }
+                fun showSize() {
+                    size.visibility = if (names.choice) View.VISIBLE else View.INVISIBLE
+                }
+                names.changed = {
+                    draft = draft.copy(ratingLabels = names.choice)
+                    showSize()
+                    refreshPreview()
+                }
+                showSize()
+            } else {
+                ratingControls(controls, hint, section == LookPage.MOVIES, { draft }) {
+                    draft = it
+                    refreshPreview()
+                }
+            }
+            pages.addView(controls, FrameLayout.LayoutParams(-1, -1))
+            return controls
+        }
+        // Lay out every page up front so rapid D-pad presses always find the next row.
+        var panels = sections.map { page(it) }
+        fun showControls() {
+            val selected = sections.indexOf(category.choice)
+            panels.forEachIndexed { index, panel ->
+                panel.visibility = if (index == selected) View.VISIBLE else View.INVISIBLE
+            }
+            refreshPreview()
+        }
+        category.changed = { showControls() }
+        help(category, "← →  Backdrop, rating boxes, movie ratings or TV ratings      ↓  Edit settings")
+        help(save, "Use this look the next time you generate wallpapers.")
+        help(reset, "Preview the original backdrop and ratings. Save to keep the reset.")
+        help(cancel, "Discard changes and return to Appearance and rotation.")
+        save.setOnClickListener {
+            Look.save(this, draft)
+            dialog.dismiss()
+            onSave()
+        }
+        reset.setOnClickListener {
+            draft = Look.DEFAULT
+            pages.removeAllViews()
+            panels = sections.map { page(it) }
+            showControls()
+            category.requestFocus()
+        }
+        cancel.setOnClickListener { dialog.dismiss() }
+        dialog.setOnDismissListener { preview.close() }
+        dialog.open(category, 840)
+        preview.load(card)
+        showControls()
+    }
+
     @SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
@@ -2756,6 +3005,21 @@ class SettingsActivity : Activity() {
                 button.setOnFocusChangeListener { _, focused -> if (focused) setHint(help()) }
             }
             row(themeRow) { "← →  Change setting        OK  Next option" }
+            val look = navigation().apply {
+                text = "Customize look"
+                icons(R.drawable.sparkles, R.drawable.arrow_right)
+            }
+            row(look) { "Preview the backdrop and choose which ratings appear for movies and TV." }
+            look.setOnClickListener {
+                val card = cachedCards(prefs.all).find {
+                    it.file == displayedFile && (!familyRow.choice || isFamilyRated(it.cert))
+                }
+                lookMenu(themeRow.choice, card) {
+                    val message = "Look saved. Generate wallpapers to apply it."
+                    setHint(message)
+                    status.text = message
+                }
+            }
             row(sizeRow) { sizeHint() }
             sizeRow.changed = { setHint(sizeHint()) }
             row(amount) { "← → adjusts by one. OK cycles through presets." }
@@ -2770,7 +3034,7 @@ class SettingsActivity : Activity() {
             val familyHelp = "Avoid non-family titles. Allows G, PG, TV-Y, TV-Y7, TV-G and TV-PG."
             row(familyRow) { familyHelp }
             familyRow.changed = { setHint(familyHelp) }
-            dialog.boxScroll(menuBoxHeight(6, menuRowCapacity(198)))
+            dialog.boxScroll(menuBoxHeight(7, menuRowCapacity(198)))
             dialog.pin(hint, 54, 6)
             dialog.pin(done, 48, 6)
             val doneHelp = "Timing saves now. Apply a preview to change the wallpaper."

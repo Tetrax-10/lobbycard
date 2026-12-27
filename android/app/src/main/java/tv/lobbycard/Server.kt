@@ -18,11 +18,14 @@ import java.util.concurrent.TimeUnit
 enum class Theme { COLOR, DARK }
 
 data class Card(val title: String, val image: HttpUrl, val action: String?, val certification: String = "")
-internal fun renderBody(titles: List<TitleId>, familyOnly: Boolean, theme: Theme): String {
+internal fun renderBody(titles: List<TitleId>, familyOnly: Boolean, theme: Theme,
+                        look: Look = Look.DEFAULT): String {
     require(titles.size in 1..100)
     val paths = JSONArray()
     titles.forEach { paths.put(it.path) }
-    return JSONObject().put("family", familyOnly).put("theme", theme.name).put("titles", paths).toString()
+    val body = JSONObject().put("family", familyOnly).put("theme", theme.name).put("titles", paths)
+    if (look != Look.DEFAULT) body.put("look", look.toJson())
+    return body.toString()
 }
 
 private val itemLink = Regex("jellyfin://items/([A-Za-z0-9_-]+)")
@@ -89,8 +92,8 @@ internal fun serverHttpError(code: Int): IOException = when (code) {
 }
 
 /** Only request artwork from the configured server, even on redirects. */
-class Server(address: String, val theme: Theme, val familyOnly: Boolean = false,
-             private val token: String? = null) {
+class Server internal constructor(address: String, val theme: Theme, val familyOnly: Boolean = false,
+             private val token: String? = null, private val look: Look = Look.DEFAULT) {
     internal val base = parseServerBase(address)
 
     val endpoint = base.newBuilder().addPathSegments("api/wallpaper/status")
@@ -137,7 +140,7 @@ class Server(address: String, val theme: Theme, val familyOnly: Boolean = false,
 
     internal fun batch(titles: List<TitleId>): List<Pair<TitleId, Card>> {
         val url = endpoint.newBuilder().addQueryParameter("batch", "1").build()
-        return parseBatch(read(url, 512L * 1024, renderBody(titles, familyOnly, theme)).decodeToString(), titles)
+        return parseBatch(read(url, 512L * 1024, renderBody(titles, familyOnly, theme, look)).decodeToString(), titles)
     }
 
     internal fun parseBatch(json: String, titles: List<TitleId>): List<Pair<TitleId, Card>> {
@@ -155,8 +158,12 @@ class Server(address: String, val theme: Theme, val familyOnly: Boolean = false,
     }
 
     internal fun generate(titles: List<TitleId>, label: String): String {
+        // Older servers accept unknown JSON fields and would silently render the original layout.
+        if (look != Look.DEFAULT && !status().optBoolean("supportsLook")) {
+            throw IOException("Update the server for custom looks, or reset Look to defaults.")
+        }
         val url = base.newBuilder().addPathSegments("api/render").build()
-        val body = JSONObject(renderBody(titles, familyOnly, theme)).put("label", label.take(120)).toString()
+        val body = JSONObject(renderBody(titles, familyOnly, theme, look)).put("label", label.take(120)).toString()
         client.newCall(request(url, body)).execute().use { response ->
             when (response.code) {
                 202 -> {
@@ -174,10 +181,12 @@ class Server(address: String, val theme: Theme, val familyOnly: Boolean = false,
         }
     }
 
-    internal fun job(): JSONObject {
+    private fun status(): JSONObject {
         val url = base.newBuilder().addPathSegments("api/status").build()
-        return JSONObject(read(url, 65536).decodeToString()).getJSONObject("job")
+        return JSONObject(read(url, 65536).decodeToString())
     }
+
+    internal fun job(): JSONObject = status().getJSONObject("job")
 
     /** Ask the server not to generate this title again. */
     fun exclude(title: String) {

@@ -1,0 +1,187 @@
+package tv.lobbycard
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+/** Custom wallpaper look. Defaults reproduce the original Lobbycard design. */
+internal data class Look(
+    val backdropScale: Float = DEFAULT_BACKDROP_SCALE,
+    val grain: Int = DEFAULT_GRAIN,
+    val gradient: Int = DEFAULT_GRADIENT,
+    val ratingSize: Int = 100,
+    val ratingLabels: Boolean = true,
+    val ratingLabelSize: Int = 100,
+    val movieRatings: List<String> = DEFAULT_MOVIE_RATINGS,
+    val tvRatings: List<String> = DEFAULT_TV_RATINGS,
+    val splitMovieRt: Boolean = false,
+    val splitTvRt: Boolean = false,
+) {
+    fun ratings(movie: Boolean): List<String> = if (movie) movieRatings else tvRatings
+
+    fun withRatings(movie: Boolean, keys: List<String>): Look =
+        normalize(if (movie) copy(movieRatings = keys) else copy(tvRatings = keys))
+
+    fun splitRt(movie: Boolean) = if (movie) splitMovieRt else splitTvRt
+
+    fun setSplitRt(movie: Boolean, split: Boolean): Look {
+        if (split == splitRt(movie)) return this
+        val order = ratings(movie).flatMap { key ->
+            when (key) {
+                "rt" -> RT_PARTS
+                in RT_PARTS -> listOf("rt")
+                else -> listOf(key)
+            }
+        }.distinct()
+        return if (movie) copy(movieRatings = order, splitMovieRt = split)
+            else copy(tvRatings = order, splitTvRt = split)
+    }
+
+    /** Active providers are in wallpaper order. Hidden providers follow in catalog order. */
+    fun rows(movie: Boolean): List<String> {
+        val active = ratings(movie)
+        val hidden = if (splitRt(movie)) listOf("rt") else RT_PARTS
+        return active + (RATING_KEYS - active.toSet() - hidden.toSet())
+    }
+
+    fun move(movie: Boolean, key: String, delta: Int): Look {
+        val order = ratings(movie)
+        val index = order.indexOf(key)
+        if (index < 0 || index + delta !in order.indices) return this
+        return rank(movie, key, index + delta + 1)
+    }
+
+    fun orderBadges(movie: Boolean, badges: List<Badge>): List<Badge> {
+        val (rating, other) = badges.partition { ratingKey(it.icon) != null }
+        val byKey = rating.associateBy { ratingKey(it.icon) }
+        val ordered = ratings(movie).mapNotNull { byKey[it] }.toMutableList()
+        // Keep the old standalone fallback for movies that only have a TMDB score.
+        if (ordered.isEmpty() && movie && movieRatings == DEFAULT_MOVIE_RATINGS) {
+            rating.firstOrNull { it.icon == "tmdb" }?.let(ordered::add)
+        }
+        return ordered + other
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("backdropScale", (backdropScale * 100).roundToInt() / 100.0)
+        .put("grain", grain)
+        .put("gradient", gradient)
+        .put("ratingSize", ratingSize)
+        .put("ratingLabels", ratingLabels)
+        .put("ratingLabelSize", ratingLabelSize)
+        .put("ratings", JSONObject()
+            .put("movie", JSONArray(movieRatings))
+            .put("tv", JSONArray(tvRatings)).apply {
+                if (splitMovieRt) put("splitMovieRt", true)
+                if (splitTvRt) put("splitTvRt", true)
+            })
+
+    fun signature(): String = if (this == DEFAULT) "" else toJson().toString()
+
+    /** Rank zero hides the provider. Other providers keep their relative order. */
+    fun rank(movie: Boolean, key: String, position: Int): Look {
+        val order = (ratings(movie) - key).toMutableList()
+        if (position > 0) order.add(minOf(position - 1, order.size), key)
+        return withRatings(movie, order)
+    }
+
+    fun artworkLight(light: Float): Float =
+        (1f - (1f - light) * (gradient / 100f)).coerceIn(0f, 1f)
+
+    companion object {
+        const val PREFS_KEY = "look"
+        const val DEFAULT_BACKDROP_SCALE = 0.90f
+        const val DEFAULT_GRAIN = 14
+        const val DEFAULT_GRADIENT = 100
+        const val MIN_BACKDROP_SCALE = 0.66f
+        const val MAX_BACKDROP_SCALE = 1.00f
+        const val MIN_GRAIN = 0
+        const val MAX_GRAIN = 25
+        val RATING_SIZES = 70..130
+        const val MIN_GRADIENT = 0
+        const val MAX_GRADIENT = 200
+        val DEFAULT_MOVIE_RATINGS = listOf("imdb", "letterboxd", "rt")
+        val DEFAULT_TV_RATINGS = listOf("imdb", "tmdb", "rt", "trakt")
+        private val RT_PARTS = listOf("rt_critics", "rt_audience")
+        val RATING_LABELS = linkedMapOf(
+            "imdb" to "IMDb",
+            "letterboxd" to "Letterboxd",
+            "tmdb" to "TMDB",
+            "rt" to "Rotten Tomatoes",
+            "rt_critics" to "RT Critics",
+            "rt_audience" to "RT Audience",
+            "trakt" to "Trakt",
+            "metacritic" to "Metacritic",
+            "rogerebert" to "Roger Ebert",
+            "myanimelist" to "MyAnimeList",
+            "score" to "MDBList",
+        )
+        val RATING_KEYS = RATING_LABELS.keys.toList()
+        val DEFAULT = Look()
+
+        fun normalize(look: Look): Look {
+            fun split(movie: Boolean) = look.splitRt(movie) || look.ratings(movie).any { it in RT_PARTS }
+            fun order(movie: Boolean) = look.ratings(movie).filter {
+                it in RATING_KEYS && !(it == "rt" && split(movie))
+            }.distinct()
+            return look.copy(
+                backdropScale = look.backdropScale.let {
+                    if (it.isFinite()) it.coerceIn(MIN_BACKDROP_SCALE, MAX_BACKDROP_SCALE)
+                    else DEFAULT_BACKDROP_SCALE
+                },
+                grain = look.grain.coerceIn(MIN_GRAIN, MAX_GRAIN),
+                gradient = look.gradient.coerceIn(MIN_GRADIENT, MAX_GRADIENT),
+                ratingSize = look.ratingSize.coerceIn(RATING_SIZES),
+                ratingLabelSize = look.ratingLabelSize.coerceIn(RATING_SIZES),
+                movieRatings = order(true), tvRatings = order(false),
+                splitMovieRt = split(true), splitTvRt = split(false),
+            )
+        }
+
+        fun fromJson(obj: JSONObject): Look {
+            val ratings = obj.optJSONObject("ratings")
+            fun keys(name: String, fallback: List<String>): List<String> {
+                val array = ratings?.optJSONArray(name) ?: return fallback
+                return buildList {
+                    for (i in 0 until array.length()) {
+                        val value = array.optString(i)
+                        if (value in RATING_KEYS && value !in this) add(value)
+                    }
+                }
+            }
+            val scale = obj.optDouble("backdropScale", DEFAULT_BACKDROP_SCALE.toDouble())
+            val grain = obj.optDouble("grain", DEFAULT_GRAIN.toDouble())
+            val gradient = obj.optDouble("gradient", DEFAULT_GRADIENT.toDouble())
+            return normalize(Look(
+                backdropScale = if (scale.isFinite()) scale.toFloat() else DEFAULT_BACKDROP_SCALE,
+                grain = if (grain.isFinite()) grain.roundToInt() else DEFAULT_GRAIN,
+                ratingSize = obj.optInt("ratingSize", 100),
+                ratingLabels = obj.optBoolean("ratingLabels", true),
+                ratingLabelSize = obj.optInt("ratingLabelSize", 100),
+                gradient = if (gradient.isFinite()) gradient.roundToInt() else DEFAULT_GRADIENT,
+                movieRatings = keys("movie", DEFAULT_MOVIE_RATINGS),
+                tvRatings = keys("tv", DEFAULT_TV_RATINGS),
+                splitMovieRt = ratings?.optBoolean("splitMovieRt") == true,
+                splitTvRt = ratings?.optBoolean("splitTvRt") == true,
+            ))
+        }
+
+        fun parse(text: String?): Look = runCatching {
+            if (text.isNullOrBlank()) DEFAULT else fromJson(JSONObject(text))
+        }.getOrDefault(DEFAULT)
+
+        fun load(c: Context): Look = parse(Wallpapers.prefs(c).getString(PREFS_KEY, null))
+
+        fun save(c: Context, look: Look) {
+            val normalized = normalize(look)
+            Wallpapers.prefs(c).edit().putString(PREFS_KEY, normalized.toJson().toString()).apply()
+        }
+    }
+}
+
+internal fun ratingKey(icon: String): String? = when {
+    icon in Look.RATING_KEYS -> icon
+    icon in listOf("rt1", "rt2", "rt3", "rt4") -> "rt"
+    else -> null
+}

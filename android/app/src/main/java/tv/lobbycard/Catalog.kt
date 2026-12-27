@@ -19,7 +19,30 @@ internal data class TitleId(val movie: Boolean, val id: Int, val action: String?
     val path get() = "${if (movie) "movie" else "tv"}/$id"
 }
 
-internal data class Badge(val icon: String, val label: String, val value: String)
+internal data class Badge(val icon: String, val label: String, val value: String, val logo: String = icon)
+
+/** Only the standard icons use the 60% threshold. The two awards require metadata. */
+internal fun rtLogo(critics: Int?, audience: Int?, certified: Boolean = false, verified: Boolean = false): String {
+    val tomato = when {
+        critics == null -> null
+        certified -> "certified"
+        critics >= 60 -> "fresh"
+        else -> "rotten"
+    }
+    val popcorn = when {
+        audience == null -> null
+        verified -> "verified"
+        audience >= 60 -> "hot"
+        else -> "stale"
+    }
+    return when {
+        tomato == null && popcorn == null -> "rt1"
+        tomato == null -> "rt-$popcorn"
+        popcorn == null -> "rt-$tomato"
+        certified || verified -> "rt-$tomato-$popcorn"
+        else -> "rt${1 + (if (tomato == "rotten") 2 else 0) + (if (popcorn == "stale") 1 else 0)}"
+    }
+}
 
 internal data class Film(
     val title: String, val movie: Boolean, val backdrop: String, val logo: String?,
@@ -31,24 +54,41 @@ internal data class Film(
 private fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
 private fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name).trim()
 
-internal fun badgeList(movie: Boolean, score: Double, ratings: JSONArray?) = buildList {
-    val values = ratings.objects().filter { it.optInt("votes") > 0 && it.optDouble("value") > 0 }
-        .associate { it.text("source") to it.text("value") }
+internal fun badgeList(movie: Boolean, score: Double, ratings: JSONArray?) =
+    Look.DEFAULT.orderBadges(movie, allRatingBadges(score, ratings))
+
+/** Every rating available for a title; the active Look chooses which and in what order. */
+internal fun allRatingBadges(score: Double, ratings: JSONArray?, metadata: JSONObject? = null,
+                             verifiedHot: Boolean = false) = buildList {
+    val rows = ratings.objects().filter {
+        (it.optInt("votes") > 0 || it.text("source") == "rogerebert") && it.optDouble("value") > 0
+    }
+    val values = rows.associate { it.text("source") to it.text("value") }
     values["imdb"]?.let { add(Badge("imdb", "IMDB", it)) }
-    if (movie) values["letterboxd"]?.let { add(Badge("letterboxd", "Letterboxd", it)) }
-    if ((!movie || (isEmpty() && "tomatoes" !in values)) && score > 0) {
-        add(Badge("tmdb", "TMDB", String.format(Locale.US, "%.1f", score)))
+    values["letterboxd"]?.let { add(Badge("letterboxd", "Letterboxd", it)) }
+    val tmdb = if (score > 0) score else (values["tmdb"]?.toDoubleOrNull() ?: 0.0) / 10
+    if (tmdb > 0) add(Badge("tmdb", "TMDB", String.format(Locale.US, "%.1f", tmdb)))
+    val critics = values["tomatoes"]?.toDoubleOrNull()?.toInt()
+    val audience = (values["popcorn"] ?: values["tomatoesaudience"])?.toDoubleOrNull()?.toInt()
+    val certified = rows.any { it.text("source") == "tomatoes" && it.optInt("fresh") == 1 }
+    if (critics != null || audience != null) {
+        val icon = 1 + (if ((critics ?: 0) < 60) 2 else 0) + (if ((audience ?: 0) < 60) 1 else 0)
+        fun percent(value: Int?) = if (value == null) "N/A" else "$value%"
+        add(Badge("rt$icon", "Rotten Tomatoes", "${percent(critics)} - ${percent(audience)}",
+            rtLogo(critics, audience, certified, verifiedHot)))
+        if (critics != null) add(Badge("rt_critics", "RT Critics", "$critics%", rtLogo(critics, null, certified)))
+        if (audience != null) add(Badge("rt_audience", "RT Audience", "$audience%", rtLogo(null, audience, verified = verifiedHot)))
     }
-    values["tomatoes"]?.toDoubleOrNull()?.toInt()?.let { critics ->
-        val audience = values["tomatoesaudience"]?.toDoubleOrNull()?.toInt()
-        val icon = 1 + (if (critics < 60) 2 else 0) + (if ((audience ?: 0) < 60) 1 else 0)
-        add(Badge("rt$icon", "Rotten Tomatoes", "$critics% - ${audience?.let { "$it%" } ?: "N/A"}"))
+    for (key in listOf("trakt", "metacritic", "rogerebert", "myanimelist")) {
+        values[key]?.let { add(Badge(key, Look.RATING_LABELS.getValue(key), it)) }
     }
-    if (!movie) values["trakt"]?.let { add(Badge("trakt", "Trakt", it)) }
+    metadata?.optDouble("score")?.takeIf { it > 0 }?.let {
+        add(Badge("score", Look.RATING_LABELS.getValue("score"), String.format(Locale.US, "%.1f", it / 10)))
+    }
 }
 
 internal fun mediaIds(items: JSONArray?, today: LocalDate, forcedMovie: Boolean? = null,
-                      allowUnreleased: Boolean = false): List<TitleId> = items.objects().mapNotNull {
+                      allowUnreleased: Boolean = false, includeAnime: Boolean = false): List<TitleId> = items.objects().mapNotNull {
     val type = it.text("media_type")
     val movie = when {
         forcedMovie != null -> {
@@ -63,7 +103,7 @@ internal fun mediaIds(items: JSONArray?, today: LocalDate, forcedMovie: Boolean?
     val id = it.optInt("id")
     val anime = it.text("original_language") == "ja" &&
         it.optJSONArray("genre_ids")?.let { genres -> (0 until genres.length()).any { n -> genres.optInt(n) == 16 } } == true
-    if (id <= 0 || it.optBoolean("adult") || anime || it.text("backdrop_path").isBlank() ||
+    if (id <= 0 || it.optBoolean("adult") || (anime && !includeAnime) || it.text("backdrop_path").isBlank() ||
         date.length != 10 || (!allowUnreleased && date > today.toString())) null
     else TitleId(movie, id)
 }
@@ -93,7 +133,8 @@ internal fun releaseBadges(source: Source, date: String, revenue: Long, today: L
     }
 }
 
-internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?, source: Source = Source.TRENDING): Film {
+internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?, source: Source = Source.TRENDING,
+                         metadata: JSONObject? = null, verifiedHot: Boolean = false): Film {
     val logos = obj.optJSONObject("images")?.optJSONArray("logos").objects()
         .filter { it.text("file_path").endsWith(".png") }
     val logo = logos.maxWithOrNull(compareBy<JSONObject> {
@@ -112,12 +153,13 @@ internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?, s
         count == 1 -> "1 Season"
         else -> "$count Seasons"
     }
+    val allRatings = allRatingBadges(obj.optDouble("vote_average"), ratings, metadata, movie && verifiedHot)
     return Film(obj.text(if (movie) "title" else "name"), movie, obj.text("backdrop_path"),
         logo?.text("file_path"), director?.text("name").orEmpty(),
         obj.text(if (movie) "release_date" else "first_air_date").take(4), duration,
         obj.text("tagline"), obj.text("overview"), cert.orEmpty(),
         obj.optJSONArray("genres").objects().joinToString(", ") { it.text("name") },
-        badgeList(movie, obj.optDouble("vote_average"), ratings).ifEmpty {
+        allRatings.ifEmpty {
             if (movie) releaseBadges(source, obj.text("release_date"), obj.optLong("revenue"), LocalDate.now())
             else emptyList()
         })
@@ -337,7 +379,7 @@ internal class Catalog(private var keys: Credentials) {
                      query: Map<String, String> = emptyMap()): JSONObject =
         JSONObject(read(tmdbRequest(path, append, page, query), 4L * 1024 * 1024).decodeToString())
 
-    private fun tmdbTitles(source: Source, media: MediaFilter, count: Int): List<TitleId> {
+    private fun tmdbTitles(source: Source, media: MediaFilter, count: Int, look: Look): List<TitleId> {
         val today = LocalDate.now()
         val pool = linkedSetOf<TitleId>()
         val kinds = buildList {
@@ -359,7 +401,8 @@ internal class Catalog(private var keys: Credentials) {
             do {
                 val result = tmdb(endpoint, page = page)
                 if (result.optInt("page", page) != page) break
-                part.addAll(mediaIds(result.optJSONArray("results"), today, movie, allowUnreleased))
+                part.addAll(mediaIds(result.optJSONArray("results"), today, movie, allowUnreleased,
+                    includeAnime = "myanimelist" in look.ratings(movie)))
                 page++
             } while (part.size < count + 5 && page <= result.optInt("total_pages", 1).coerceAtMost(10))
             pool.addAll(part)
@@ -723,10 +766,10 @@ internal class Catalog(private var keys: Credentials) {
     }
 
     fun titles(c: android.content.Context, source: Source, count: Int = 1,
-               media: MediaFilter = MediaFilter.BOTH): List<TitleId> {
+               media: MediaFilter = MediaFilter.BOTH, look: Look = Look.DEFAULT): List<TitleId> {
         val found = when (source) {
             Source.TRENDING, Source.TMDB_POPULAR, Source.TMDB_TOP_RATED,
-            Source.TMDB_IN_CINEMAS, Source.TMDB_UPCOMING -> tmdbTitles(source, media, count)
+            Source.TMDB_IN_CINEMAS, Source.TMDB_UPCOMING -> tmdbTitles(source, media, count, look)
             Source.TRAKT_TRENDING, Source.TRAKT_POPULAR, Source.TRAKT_IN_CINEMAS,
             Source.TRAKT_TOP_RATED, Source.TRAKT_UPCOMING -> traktPublicTitles(c, source, media)
             Source.TRAKT_HISTORY, Source.TRAKT_LIST, Source.TRAKT_FAVORITES ->
@@ -749,15 +792,44 @@ internal class Catalog(private var keys: Credentials) {
         return found.distinctBy { it.path to it.action }.shuffled()
     }
 
+    // MDBList's popcorn response has no award flag. Load Kometa's public award list
+    // only once per catalog, and only for movies that could still hold the award.
+    private val verifiedHot: Set<Int> by lazy {
+        runCatching {
+            val ids = mutableSetOf<Int>()
+            var cursor = ""
+            do {
+                val url = "https://api.mdblist.com/lists/k0meta/verifiedhotmovies/items".toHttpUrl().newBuilder()
+                    .addQueryParameter("apikey", keys.ratings).addQueryParameter("extended", "ids_only")
+                    .addQueryParameter("limit", "1000")
+                if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
+                val page = json(Request.Builder().url(url.build()))
+                page.getJSONArray("movies").objects().map { it.optInt("tmdb") }.filterTo(ids) { it > 0 }
+                val next = page.optJSONObject("pagination")?.text("next_cursor").orEmpty()
+                if (next == cursor) break
+                cursor = next
+            } while (cursor.isNotEmpty())
+            ids
+        }.getOrElse {
+            android.util.Log.w("Lobbycard", "Verified Hot list unavailable; using regular audience icons.")
+            emptySet()
+        }
+    }
+
     fun details(id: TitleId, source: Source = Source.TRENDING): Film {
         val obj = tmdb(id.path, if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings")
         val imdb = if (id.movie) obj.text("imdb_id") else obj.optJSONObject("external_ids")?.text("imdb_id")
         val ratings = if (keys.ratings.isEmpty() || imdb.isNullOrBlank()) null else runCatching {
-            val url = "https://mdblist.com/api/".toHttpUrl().newBuilder()
-                .addQueryParameter("apikey", keys.ratings).addQueryParameter("i", imdb).build()
-            json(Request.Builder().url(url)).optJSONArray("ratings")
+            val url = "https://api.mdblist.com/imdb/".toHttpUrl().newBuilder()
+                .addPathSegment(if (id.movie) "movie" else "show").addPathSegment(imdb)
+                .addQueryParameter("apikey", keys.ratings).build()
+            json(Request.Builder().url(url))
         }.getOrNull()
-        return filmDetails(id.movie, obj, ratings, source)
+        val rows = ratings?.optJSONArray("ratings")
+        val verified = id.movie && rows.objects().any {
+            it.text("source") == "popcorn" && it.optInt("value") >= 80
+        } && id.id in verifiedHot
+        return filmDetails(id.movie, obj, rows, source, ratings, verified)
     }
 
     fun artwork(path: String): ByteArray {

@@ -2,11 +2,11 @@
 
 Lobbycard turns movies and TV shows into rotating wallpapers for **Projectivy Launcher on Android TV**. Each wallpaper pairs artwork with details like the title, runtime and ratings when available. Choose `COLOR` or `DARK` and generate wallpapers on your TV or a self-hosted Docker server.
 
-[**Download Lobbycard 1.1.0 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.1.0/lobbycard-1.1.0.apk) · [Release notes](https://github.com/prsmstudio/lobbycard/releases/tag/v1.1.0) · [Docker setup](server/README.md)
+[**Download Lobbycard 1.2.0 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.0/lobbycard-1.2.0.apk) · [Release notes](https://github.com/prsmstudio/lobbycard/releases/tag/v1.2.0) · [Docker setup](server/README.md)
 
 ![Android TV home screen with Lobbycard’s The Godfather wallpaper behind the app row](docs/godfather-lobbycard.jpg)
 
-**Current version: 1.1.0.** If you use 0.9.x or 1.0.0, install 1.1.0 manually over the signed app once. If you use 1.0.1 or later, select the update banner or open **About → Check for updates** on the TV.
+**Current version: 1.2.0.** If you use 0.9.x or 1.0.0, install 1.2.0 manually over the signed app once. If you use 1.0.1 or later, select the update banner or open **About → Check for updates** on the TV.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ Get a key from [TMDB account settings](https://www.themoviedb.org/settings/api).
 
 ### Android TV app
 
-1. Download [lobbycard-1.1.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.1.0/lobbycard-1.1.0.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
+1. Download [lobbycard-1.2.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.0/lobbycard-1.2.0.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
 2. Open **Lobbycard → Manage accounts → TMDB** and enter your API key or read token.
 3. Choose **Mode → Standalone** or [connect to your server](#connect-the-tv-to-the-docker-server). Under **Library**, select a source such as TMDB Trending, choose `COLOR` or `DARK`, and generate your first batch.
 4. Select **Lobbycard** as the wallpaper provider in Projectivy Launcher Premium.
@@ -34,7 +34,7 @@ For Trakt, Simkl, WeTrakr or Plex, open **Manage accounts**, choose the service 
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.1.0.apk
+adb install -r lobbycard-1.2.0.apk
 ```
 
 ### Update on the TV
@@ -54,7 +54,7 @@ Use the GitHub Container Registry image when the compose file is not inside the 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.1.0
+    image: ghcr.io/prsmstudio/lobbycard:1.2.0
     container_name: lobbycard
     ports:
       - "5003:5000"
@@ -121,6 +121,7 @@ Choose **Mode → Standalone** on the TV. Open **Manage accounts → TMDB** and 
 
 ## Features
 
+- **Customize look**: Open **Wallpaper → Customize look** to preview backdrop changes and arrange movie and TV ratings. Save and generate wallpapers to apply. Server mode needs server 1.2.0 or later for custom looks.
 - **Standalone or Server mode**: Render 4K or 1080p wallpapers on the TV, or connect to a Lobbycard server on your LAN or over HTTPS from a VPS.
 - **Sources**: TMDB, Trakt, Simkl, MDBList ratings and lists, WeTrakr, public Letterboxd lists and diary, Jellyfin, and Plex.
 - **Letterboxd lists**: Six curated official lists plus My lists with custom list URLs and a built-in phone manager reached by scanning a QR code on the local network.

@@ -102,7 +102,7 @@ internal class Renderer(private val context: Context) {
         }
     }
 
-    private fun details(canvas: Canvas, film: Film, strip: Bitmap?) {
+    private fun details(canvas: Canvas, film: Film, badges: List<Badge>, strip: Bitmap?, look: Look): Float {
         val meta = text(light, 60)
         var x = left
         fun segment(value: String, face: Typeface = light) {
@@ -116,9 +116,27 @@ internal class Renderer(private val context: Context) {
             segment(" • ")
         }
         segment(listOf(film.year, film.duration).filter { it.isNotBlank() }.joinToString(" • "))
+        if (strip == null) return 813f
         val score = text(medium, 60, Color.WHITE)
-        val label = text(light, 42)
-        if (strip == null) return
+        val compact = badges.size > 6
+        val ratings = badges.any { ratingKey(it.icon) != null }
+        val showNames = !ratings || look.ratingLabels
+        val baseSize = if (compact) 36 else 42
+        val nameSize = if (ratings) Math.round(baseSize * look.ratingLabelSize / 100f) else baseSize
+        val label = text(light, nameSize)
+        val offset = (nameSize - baseSize) / 2f
+        val inset = if (compact) 115f else 165f
+        val padding = if (compact) 24f else 44f
+        val gap = if (compact) 16f else 32f
+        val widths = badges.map {
+            val nameWidth = if (showNames) label.measureText(it.label) else 0f
+            inset + padding + maxOf(score.measureText(it.value), nameWidth)
+        }
+        val naturalWidth = widths.sum() + gap * (badges.size - 1)
+        val requested = if (ratings) look.ratingSize / 100f else 1f
+        val scale = min(requested, (Backdrop.WIDTH - 2 * left) / naturalWidth)
+        score.textSize *= scale
+        label.textSize *= scale
         val panel = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             shader = BitmapShader(strip, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                 setLocalMatrix(Matrix().apply {
@@ -129,26 +147,31 @@ internal class Renderer(private val context: Context) {
         }
         val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26ffffff }
         x = left
-        for (badge in film.badges) {
-            val width = 209 + maxOf(score.measureText(badge.value), label.measureText(badge.label))
-            val bounds = RectF(x, 813f, x + width, 970f)
-            canvas.drawRoundRect(bounds, 20f, 20f, panel)
-            canvas.drawRoundRect(bounds, 20f, 20f, tint)
-            if (badge.icon in setOf("clock", "calendar", "ticket", "revenue")) {
+        for ((index, badge) in badges.withIndex()) {
+            val release = badge.icon in setOf("clock", "calendar", "ticket", "revenue")
+            val image = if (release) null else icon(badge.logo)
+            val width = widths[index] * scale
+            val bounds = RectF(x, 813f, x + width, 813f + 157f * scale)
+            val radius = 20f * scale
+            canvas.drawRoundRect(bounds, radius, radius, panel)
+            canvas.drawRoundRect(bounds, radius, radius, tint)
+            if (release) {
                 releaseIcon(canvas, badge.icon, x + 78.5f, 891.5f)
-            } else icon(badge.icon)?.let { image ->
-                val factor = 40.5f / maxOf(image.width, image.height)
-                val cx = x + 78.5f
-                val cy = 891.5f
+            } else if (image != null) {
+                val factor = (if (compact) 34f else 40.5f) * scale / maxOf(image.width, image.height)
+                val cx = x + (if (compact) 58f else 78.5f) * scale
+                val cy = 813f + 78.5f * scale
                 val dx = image.width * factor
                 val dy = image.height * factor
                 canvas.drawBitmap(image, null, RectF(cx - dx, cy - dy, cx + dx, cy + dy), imagePaint)
                 image.recycle()
             }
-            canvas.drawText(badge.value, x + 165, 895f, score)
-            canvas.drawText(badge.label, x + 165, 937f, label)
-            x += width + 32
+            val baseline = if (showNames) 82f - offset else 100.5f
+            canvas.drawText(badge.value, x + inset * scale, 813f + baseline * scale, score)
+            if (showNames) canvas.drawText(badge.label, x + inset * scale, 813f + (124f + offset) * scale, label)
+            x += width + gap * scale
         }
+        return 813f + 157f * scale + 41f
     }
 
     private fun lines(value: String, limit: Int): List<String> {
@@ -165,8 +188,8 @@ internal class Renderer(private val context: Context) {
         return result
     }
 
-    private fun synopsis(canvas: Canvas, film: Film) {
-        var y = if (film.badges.isEmpty()) 813f else 1011f
+    private fun synopsis(canvas: Canvas, film: Film, top: Float) {
+        var y = top
         var count = 0
         if (film.tagline.isNotEmpty()) for (size in listOf(79, 65, 52)) {
             val title = text(serif, size)
@@ -213,30 +236,51 @@ internal class Renderer(private val context: Context) {
         canvas.drawText(film.genres, x, y, genre)
     }
 
-    fun render(artwork: (String) -> ByteArray, film: Film, theme: Theme, output: File, size: Resolution = Resolution.UHD) {
+    private fun foreground(result: Bitmap, film: Film, logoBytes: ByteArray?, look: Look) {
+        val canvas = Canvas(result)
+        canvas.scale(result.width.toFloat() / Backdrop.WIDTH, result.height.toFloat() / Backdrop.HEIGHT)
+        if (logoBytes != null) {
+            val brand = decode(logoBytes, 2_000_000, true)
+            try { logo(canvas, brand) } finally { brand.recycle() }
+        } else {
+            val face = text(serif, 124, Color.WHITE)
+            canvas.drawText(TextUtils.ellipsize(film.title, face, 1800f, TextUtils.TruncateAt.END).toString(),
+                left, 650f, face)
+        }
+        val badges = look.orderBadges(film.movie, film.badges)
+        val strip = if (badges.isEmpty()) null else Backdrop.frostedStrip(result)
+        val top = try { details(canvas, film, badges, strip, look) } finally { strip?.recycle() }
+        synopsis(canvas, film, top)
+    }
+
+    class Preview(val film: Film, val art: Bitmap, val logo: ByteArray? = null)
+
+    fun preparePreview(catalog: Catalog, id: TitleId): Preview {
+        val film = catalog.details(id)
+        val art = decode(catalog.artwork(film.backdrop), 1_500_000)
+        return Preview(film, art, film.logo?.let { runCatching { catalog.artwork(it) }.getOrNull() })
+    }
+
+    fun preview(input: Preview, theme: Theme, look: Look): Bitmap {
+        val result = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
+        Backdrop.draw(result, input.art, theme, look)
+        foreground(result, input.film, input.logo, look)
+        return result
+    }
+
+    fun render(artwork: (String) -> ByteArray, film: Film, theme: Theme, output: File,
+               size: Resolution = Resolution.UHD, look: Look = Look.DEFAULT) {
         val start = android.os.SystemClock.elapsedRealtime()
         val logoBytes = film.logo?.let(artwork)
         val art = decode(artwork(film.backdrop), if (size == Resolution.HD) 3_000_000 else 9_000_000)
         val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
         try {
-            try { Backdrop.draw(result, art, theme) } finally { art.recycle() }
-            val canvas = Canvas(result)
-            canvas.scale(size.width.toFloat() / Backdrop.WIDTH, size.height.toFloat() / Backdrop.HEIGHT)
-            if (logoBytes != null) {
-                val brand = decode(logoBytes, 2_000_000, true)
-                try { logo(canvas, brand) } finally { brand.recycle() }
-            } else {
-                val face = text(serif, 124, Color.WHITE)
-                canvas.drawText(TextUtils.ellipsize(film.title, face, 1800f, TextUtils.TruncateAt.END).toString(),
-                    left, 650f, face)
-            }
-            val strip = if (film.badges.isEmpty()) null else Backdrop.frostedStrip(result)
-            try { details(canvas, film, strip) } finally { strip?.recycle() }
-            synopsis(canvas, film)
+            try { Backdrop.draw(result, art, theme, look) } finally { art.recycle() }
+            foreground(result, film, logoBytes, look)
             output.outputStream().use {
                 if (!result.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("Could not encode wallpaper.")
             }
-            Log.d("Lobbycard", "${size.label} $theme, ${film.badges.size} ratings, ${android.os.SystemClock.elapsedRealtime() - start} ms including artwork")
+            Log.d("Lobbycard", "${size.label} $theme, ${android.os.SystemClock.elapsedRealtime() - start} ms including artwork")
         } finally {
             result.recycle()
         }

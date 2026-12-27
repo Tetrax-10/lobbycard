@@ -381,7 +381,7 @@ def _record_last_run():
         print(f"[Schedule] Could not save last run time: {e}")
 
 
-def _run_generation(family_only=False, source_id=None, titles=None, theme=None, job=None):
+def _run_generation(family_only=False, source_id=None, titles=None, theme=None, job=None, look=None):
     global _gen_running
     _gen_running = True
     try:
@@ -392,9 +392,9 @@ def _run_generation(family_only=False, source_id=None, titles=None, theme=None, 
             save_job(job)
 
         run_generation(batch_size=batch, family_only=family_only, source_id=source_id, titles=titles, theme=theme,
-                       published=published if job else None, cancelled=_cancel.is_set)
+                       published=published if job else None, cancelled=_cancel.is_set, look=look)
         if job:
-            job["state"] = ("cancelled" if _cancel.is_set else
+            job["state"] = ("cancelled" if _cancel.is_set() else
                             "complete" if len(job["ready"]) == len(titles) else
                             "partial" if job["ready"] else "failed")
     except Exception:
@@ -411,7 +411,7 @@ def _run_generation(family_only=False, source_id=None, titles=None, theme=None, 
             _gen_running = False
 
 
-def start_generation(family_only=False, source_id=None, titles=None, theme=None, label="TV selection"):
+def start_generation(family_only=False, source_id=None, titles=None, theme=None, label="TV selection", look=None):
     """Start one manual batch, unless another batch is running."""
     global _gen_running
     with _gen_lock:
@@ -422,11 +422,13 @@ def start_generation(family_only=False, source_id=None, titles=None, theme=None,
         if titles:
             job = dict(id=uuid4().hex, state="running", label=label, theme=theme, family=family_only,
                        titles=titles, ready=[])
+            if look is not None:
+                job["look"] = look
         _gen_running = True
         try:
             if job:
                 save_job(job)
-            threading.Thread(target=_run_generation, args=(family_only, source_id, titles, theme, job),
+            threading.Thread(target=_run_generation, args=(family_only, source_id, titles, theme, job, look),
                              daemon=True).start()
         except Exception:
             _gen_running = False
@@ -459,7 +461,17 @@ def render_tv():
     label = body.get("label", "TV selection")
     if not isinstance(label, str) or not 1 <= len(label) <= 120:
         return jsonify(error="Invalid source label"), 400
-    job_id = start_generation(bool(body.get("family")), titles=titles, theme=theme, label=label)
+    settings = None
+    if "look" in body:
+        import look as looks
+        try:
+            settings = looks.normalize_look(body["look"], strict=True)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+    kwargs = dict(titles=titles, theme=theme, label=label)
+    if settings is not None:
+        kwargs["look"] = settings
+    job_id = start_generation(bool(body.get("family")), **kwargs)
     if not job_id:
         return jsonify(error="Server busy"), 409
     return jsonify(message="Rendering TV selection", id=job_id), 202
@@ -482,8 +494,11 @@ def trigger_generate():
         job = last_job()
         if not job:
             return jsonify(error="Generate a batch on the TV first"), 404
-        job_id = start_generation(job["family"], titles=[tuple(t) for t in job["titles"]],
-                                  theme=job["theme"], label=job["label"])
+        kwargs = dict(titles=[tuple(t) for t in job["titles"]],
+                      theme=job["theme"], label=job["label"])
+        if "look" in job:
+            kwargs["look"] = job["look"]
+        job_id = start_generation(job["family"], **kwargs)
         if not job_id:
             return jsonify(error="Server busy"), 409
         return jsonify(id=job_id), 202
@@ -519,6 +534,7 @@ def api_status():
                 except FileNotFoundError:
                     continue
     return jsonify({
+        "supportsLook": True,
         "wallpapers": len({name for name, _ in files}),
         "bytes": sum(size for _, size in files),
         "job": job,

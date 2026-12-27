@@ -1,0 +1,178 @@
+package tv.lobbycard
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LookTest {
+    @Test fun orderedRowsAndSplitScoresSurviveRoundTrip() {
+        val moved = Look.DEFAULT.move(true, "letterboxd", -1)
+        assertEquals(listOf("letterboxd", "imdb", "rt"), moved.rows(true).take(3))
+        assertEquals(moved, moved.move(true, "letterboxd", -1))
+        assertEquals(moved, moved.move(true, "trakt", -1))
+        val split = moved.setSplitRt(true, true).move(true, "rt_audience", -1)
+        assertEquals(listOf("letterboxd", "imdb", "rt_audience", "rt_critics"), split.movieRatings)
+        assertFalse("rt" in split.rows(true))
+        assertEquals(moved, split.setSplitRt(true, false))
+        val hidden = split.rank(true, "rt_critics", 0).rank(true, "rt_audience", 0)
+        assertEquals(hidden, Look.parse(hidden.signature()))
+        assertTrue("rt_critics" in hidden.rows(true))
+        assertEquals(Look.DEFAULT.tvRatings, hidden.tvRatings)
+    }
+
+    @Test fun extendedRatingsAreOptionalAndNeverDuplicated() {
+        val rows = JSONArray("""[{"source":"myanimelist","votes":12,"value":8.7},
+            {"source":"rogerebert","value":4,"votes":null},{"source":"metacritic","votes":18,"value":94},
+            {"source":"metacriticuser","value":9.4,"votes":213},{"source":"tomatoesaudience","value":85,"votes":8}]""")
+        val badges = allRatingBadges(0.0, rows, JSONObject("""{"score":91,"score_average":93}"""))
+        val keys = listOf("myanimelist", "rogerebert", "metacritic", "metacriticuser", "score", "score_average",
+            "rt_critics", "rt_audience")
+        val look = Look.DEFAULT.withRatings(true, keys)
+        assertEquals(listOf("8.7", "4", "94", "9.1", "85%"),
+            look.orderBadges(true, badges).map { it.value })
+        assertEquals("N/A - 85%", Look.DEFAULT.orderBadges(true, badges).single().value)
+        assertTrue(look.orderBadges(true, allRatingBadges(0.0, null)).isEmpty())
+        val items = JSONArray("""[{"media_type":"movie","id":1,"release_date":"2020-01-01",
+            "original_language":"ja","genre_ids":[16],"backdrop_path":"/a.jpg"}]""")
+        val today = java.time.LocalDate.parse("2026-12-27")
+        assertTrue(mediaIds(items, today).isEmpty())
+        assertEquals(1, mediaIds(items, today, includeAnime = true).size)
+    }
+    @Test fun gradientDarkensOnlyTheFadedPartOfTheArtwork() {
+        assertEquals(1f, Look(gradient = 0).artworkLight(.6f))
+        assertEquals(.6f, Look.DEFAULT.artworkLight(.6f))
+        assertEquals(.2f, Look(gradient = 200).artworkLight(.6f), .001f)
+        assertEquals(1f, Look(gradient = 200).artworkLight(1f))
+    }
+
+    @Test fun movingAndHidingOneProviderPreservesTheRest() {
+        val first = Look.DEFAULT.rank(true, "letterboxd", 1)
+        assertEquals(listOf("letterboxd", "imdb", "rt"), first.movieRatings)
+        assertEquals(Look.DEFAULT.tvRatings, first.tvRatings)
+        assertEquals(listOf("letterboxd", "rt"), first.rank(true, "imdb", 0).movieRatings)
+        assertEquals(first, Look.parse(first.signature()))
+        assertEquals(0.9, first.toJson().getDouble("backdropScale"), 0.0)
+    }
+
+    @Test fun savingSettingsDoesNotRelabelExistingWallpapers() {
+        val sig = Look(grain = 22).signature()
+        val data = mapOf("address" to "host", "theme" to "COLOR", "file" to "a.jpg", "title" to "A", "look" to sig)
+        assertEquals(null, companionSlot(data, "host", Theme.COLOR, "B", lookSignature = sig))
+        assertEquals("", companionSlot(data + ("renderedLook" to sig), "host", Theme.COLOR, "B", lookSignature = sig))
+    }
+    @Test fun defaultsKeepCurrentAppearance() {
+        assertEquals(Look.DEFAULT, Look.parse(null))
+        assertEquals("", Look.DEFAULT.signature())
+        assertEquals(listOf("imdb", "letterboxd", "rt"), Look.DEFAULT.movieRatings)
+        assertEquals(listOf("imdb", "tmdb", "rt", "trakt"), Look.DEFAULT.tvRatings)
+        assertEquals(0.90f, Look.DEFAULT.backdropScale)
+        assertEquals(14, Look.DEFAULT.grain)
+        assertEquals(100, Look.DEFAULT.gradient)
+    }
+
+    @Test fun jsonNormalizesClampsAndSurvivesBadInput() {
+        val parsed = Look.parse("""{"backdropScale":0.2,"grain":99,"gradient":-5,
+            "ratings":{"movie":["letterboxd","imdb","letterboxd","bogus"],"tv":[]}}""")
+        assertEquals(0.66f, parsed.backdropScale)
+        assertEquals(25, parsed.grain)
+        assertEquals(0, parsed.gradient)
+        assertEquals(listOf("letterboxd", "imdb"), parsed.movieRatings)
+        assertEquals(emptyList<String>(), parsed.tvRatings)
+        assertEquals(Look.DEFAULT, Look.parse("{broken"))
+        assertEquals(Look.DEFAULT, Look.parse("""{"backdropScale":"bad"}"""))
+    }
+
+    @Test fun ratingSizeAndLegacyPreferences() {
+        val migrated = Look.parse("""{"ratingSize":150,"ratings":{"movie":["metacriticuser","score_average","score","metacritic"]}}""")
+        assertEquals(130, migrated.ratingSize)
+        assertEquals(listOf("score", "metacritic"), migrated.movieRatings)
+        assertEquals(100, Look.parse("""{"grain":16}""").ratingSize)
+        assertEquals(70, Look.normalize(Look(ratingSize = 10)).ratingSize)
+        assertEquals(migrated, Look.parse(migrated.signature()))
+    }
+
+    @Test fun providerNameSettingsSurviveTogglingAndServerRequests() {
+        val old = Look.parse("""{"ratingSize":120}""")
+        assertTrue(old.ratingLabels)
+        assertEquals(100, old.ratingLabelSize)
+        val hidden = old.copy(ratingLabels = false, ratingLabelSize = 125)
+        assertEquals(hidden, Look.parse(hidden.signature()))
+        val body = JSONObject(renderBody(listOf(TitleId(true, 1)), false, Theme.COLOR, hidden))
+        assertEquals(hidden, Look.fromJson(body.getJSONObject("look")))
+        assertEquals(70, Look.normalize(old.copy(ratingLabelSize = 40)).ratingLabelSize)
+        assertEquals(130, Look.normalize(old.copy(ratingLabelSize = 180)).ratingLabelSize)
+        val score = allRatingBadges(0.0, null, JSONObject("""{"score":85}""")).single()
+        assertEquals("MDBList", score.label)
+        assertEquals("8.5", score.value)
+    }
+
+    @Test fun rtLogosUseIndependentScoreBands() {
+        assertEquals("rt-rotten", rtLogo(59, null))
+        assertEquals("rt-hot", rtLogo(null, 60))
+        assertEquals("rt-fresh", rtLogo(89, null))
+        assertEquals("rt-hot", rtLogo(null, 98))
+        assertEquals("rt-fresh", rtLogo(91, null))
+        assertEquals("rt-certified-stale", rtLogo(77, 59, certified = true))
+        assertEquals("rt-fresh-verified", rtLogo(60, 88, verified = true))
+        assertEquals("rt-stale", rtLogo(null, 59))
+    }
+
+    @Test fun mdblistAwardsRequireExplicitEvidence() {
+        val rows = JSONArray("""[{"source":"tomatoes","value":77,"votes":422,"fresh":1},
+            {"source":"popcorn","value":94,"votes":25000}]""")
+        val awards = allRatingBadges(0.0, rows, verifiedHot = true)
+        assertEquals(listOf("rt-certified-verified", "rt-certified", "rt-verified"), awards.map { it.logo })
+        val tv = filmDetails(false, JSONObject(), rows, verifiedHot = true)
+        assertEquals(listOf("rt-certified-hot", "rt-certified", "rt-hot"), tv.badges.map { it.logo })
+    }
+
+    @Test fun badgeOrderAndVisibilityFollowEachMediaType() {
+        val badges = listOf(
+            Badge("img-not-rating", "Other", "x"),
+            Badge("imdb", "IMDB", "8.1"),
+            Badge("letterboxd", "Letterboxd", "4.1"),
+            Badge("tmdb", "TMDB", "8.0"),
+            Badge("rt2", "Rotten Tomatoes", "70% - 45%"),
+            Badge("trakt", "Trakt", "80"),
+        )
+        assertEquals(listOf("imdb", "letterboxd", "rt2", "img-not-rating"),
+            Look.DEFAULT.orderBadges(true, badges).map { it.icon })
+        assertEquals(listOf("imdb", "tmdb", "rt2", "trakt", "img-not-rating"),
+            Look.DEFAULT.orderBadges(false, badges).map { it.icon })
+        val custom = Look.DEFAULT.copy(
+            movieRatings = listOf("letterboxd", "rt", "imdb"),
+            tvRatings = listOf("trakt", "letterboxd"),
+        )
+        assertEquals(listOf("letterboxd", "rt2", "imdb", "img-not-rating"),
+            custom.orderBadges(true, badges).map { it.icon })
+        assertEquals(listOf("trakt", "letterboxd", "img-not-rating"),
+            custom.orderBadges(false, badges).map { it.icon })
+    }
+
+    @Test fun movieTmdbFallbackOnlyAppliesToDefaultLook() {
+        val tmdb = listOf(Badge("tmdb", "TMDB", "8.1"))
+        assertEquals(listOf("tmdb"), Look.DEFAULT.orderBadges(true, tmdb).map { it.icon })
+        assertEquals(tmdb, Look(grain = 20).orderBadges(true, tmdb))
+        val off = Look.DEFAULT.copy(movieRatings = emptyList())
+        assertTrue(off.orderBadges(true, tmdb).isEmpty())
+    }
+
+    @Test fun allRatingsAreAvailableAndServerRequestCarriesCustomLook() {
+        val ratings = JSONArray("""[{"source":"trakt","votes":22,"value":82},
+            {"source":"letterboxd","votes":12,"value":4.2}]""")
+        assertEquals(listOf("letterboxd", "tmdb", "trakt"), allRatingBadges(8.0, ratings).map { it.icon })
+
+        val defaultBody = JSONObject(renderBody(listOf(TitleId(true, 1)), false, Theme.COLOR))
+        assertEquals(3, defaultBody.length())
+        assertFalse(defaultBody.has("look"))
+        val custom = Look.DEFAULT.copy(backdropScale = 0.75f, movieRatings = listOf("letterboxd", "imdb"))
+        val body = JSONObject(renderBody(listOf(TitleId(true, 1)), false, Theme.COLOR, custom))
+        assertEquals(0.75, body.getJSONObject("look").getDouble("backdropScale"), 0.0001)
+        assertEquals("letterboxd", body.getJSONObject("look").getJSONObject("ratings")
+            .getJSONArray("movie").getString(0))
+        assertTrue(custom.signature().isNotEmpty())
+    }
+}

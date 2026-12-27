@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.1.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.2.0** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.1.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.2.0` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.1.0
+    image: ghcr.io/prsmstudio/lobbycard:1.2.0
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -115,7 +115,7 @@ built-in authentication and HTTPS proxy described under
 
 ## Secure remote access (VPS)
 
-Lobbycard 1.1.0 can be exposed through a domain name with HTTPS, admin sign-in
+Lobbycard 1.2.0 can be exposed through a domain name with HTTPS, admin sign-in
 and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
 existing unauthenticated LAN behavior.
 

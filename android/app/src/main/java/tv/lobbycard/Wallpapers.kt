@@ -44,13 +44,14 @@ internal fun companionSlot(data: Map<String, *>, address: String, theme: Theme, 
                            mode: Mode = Mode.SERVER, source: Source = Source.TRENDING,
                            size: Resolution = Resolution.UHD,
                            media: MediaFilter = MediaFilter.BOTH,
-                           sourceDetail: String = ""): String? {
+                           sourceDetail: String = "", lookSignature: String = ""): String? {
     if ((data["resolution"] ?: Resolution.UHD.name) != size.name) return null
     if ((data["mode"] ?: Mode.SERVER.name) != mode.name || data["theme"] != theme.name) return null
     if (mode == Mode.SERVER && data["address"] != address) return null
     if ((data["source"] ?: Source.TRENDING.name) != source.name) return null
     if ((data["sourceMedia"] ?: MediaFilter.BOTH.name) != media.name) return null
     if ((data["sourceDetail"] ?: "") != sourceDetail) return null
+    if ((data["renderedLook"] ?: "") != lookSignature) return null
     return listOf("", "previous_").firstOrNull {
         data[it + "file"] is String && data[it + "title"] is String && data[it + "title"] != title
     }
@@ -153,6 +154,10 @@ object Wallpapers {
         val excluded = saved.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
         val sourceDetail = if (source == Source.LETTERBOXD_LIST)
             saved.getString("letterboxdList", "").orEmpty() else ""
+        // Imports belong to the accepted job, even if the user edits Look during sync.
+        val look = if (automatic && mode == Mode.SERVER) Look.parse(before["serverLook"] as? String)
+            else Look.parse(before[Look.PREFS_KEY] as? String)
+        val lookSignature = look.signature()
         val old = rotationCards(before, familyOnly, excluded).filter { File(dir, it.file).isFile }
         val cards = mutableListOf<CachedCard>()
         val staged = mutableListOf<File>()
@@ -177,12 +182,12 @@ object Wallpapers {
             fun loadTitles(count: Int): Pair<Catalog, List<TitleId>> {
                 if (!Vault.configured(c)) throw SourceError("Set up TMDB first.")
                 val catalog = Catalog(Vault.load(c))
-                val pool = catalog.titles(c, source, count, media)
+                val pool = catalog.titles(c, source, count, media, look)
                 if (pool.isEmpty()) throw SourceError("No eligible titles in ${source.display}.")
                 return catalog to pool
             }
             if (mode == Mode.SERVER) {
-                val server = Server(address, theme, familyOnly, ServerTokens.get(c, address))
+                val server = Server(address, theme, familyOnly, ServerTokens.get(c, address), look)
                 val previous = before["serverTitles"] as? String
                 val titles = if (automatic && previous != null) {
                     val rows = org.json.JSONObject(previous)
@@ -203,6 +208,7 @@ object Wallpapers {
                         .putString("source", source.name).putString("sourceDetail", sourceDetail)
                         .putString("sourceMedia", media.name).putInt("batch", limit)
                         .putLong("attempt", now).putLong("generatedAt", now)
+                        .putString("serverLook", lookSignature)
                         .putString("serverTitles", paths.toString()).putString("serverJob", job)
                         .putString("serverProgress", "Rendering 0/${pool.size} · You can leave Lobbycard.")
                         .putInt("serverReady", 0).remove("publishedJob").apply()
@@ -214,6 +220,7 @@ object Wallpapers {
                 }.toString()
                 val reusable = if (automatic && (ready == null || before["publishedJob"] == before["serverJob"]) &&
                     before["address"] == address &&
+                    (before["renderedLook"] as? String ?: "") == lookSignature &&
                     before["theme"] == theme.name && before["resolution"] == size.name)
                     old.associateBy { it.id } else emptyMap()
                 val requested = titles.filter { ready == null || it.path in ready }
@@ -234,6 +241,7 @@ object Wallpapers {
                 val reusable = if (automatic && before["mode"] == mode.name && before["source"] == source.name &&
                     (before["sourceMedia"] ?: MediaFilter.BOTH.name) == media.name &&
                     (before["sourceDetail"] ?: "") == sourceDetail &&
+                    (before["renderedLook"] as? String ?: "") == lookSignature &&
                     before["theme"] == theme.name && before["resolution"] == size.name) old else emptyList()
                 val renderer = Renderer(c)
                 var failures = 0
@@ -251,7 +259,7 @@ object Wallpapers {
                                 filteredOut++
                                 continue
                             }
-                            renderer.render(catalog::artwork, film, theme, temp, size)
+                            renderer.render(catalog::artwork, film, theme, temp, size, look)
                             stage(film.title, id.path, id.action, film.certification)
                             failures = 0
                         } catch (e: IOException) {
@@ -281,6 +289,7 @@ object Wallpapers {
                 .putString("sourceDetail", sourceDetail)
                 .putString("sourceMedia", media.name)
                 .putString("resolution", size.name)
+                .putString("renderedLook", lookSignature)
                 .putInt("batch", limit).putInt("count", cards.size)
                 .putLong("attempt", now)
             if (!automatic) edit.putLong("generatedAt", now)
