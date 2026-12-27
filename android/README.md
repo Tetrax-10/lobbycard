@@ -1,40 +1,34 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.0.0** supports Standalone and Server modes on Android TV 8.0
-or later. The `api` module and build foundation come from
+**Lobbycard 1.0.1** supports Standalone and Server modes on Android TV 8.0 and
+Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
 
-### Fire TV beta
+### Fire TV
 
-[Download Lobbycard Test 1.0.1-beta.1](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.1-beta.1/lobbycard-test-1.0.1-beta.1.apk)
-to try Android 7.1 (API 25) support on a first-generation Fire TV Stick 4K
-running Fire OS 6.7.1.1. The stable 1.0.0 APK still requires Android 8.0.
-Select **Lobbycard Test** in Projectivy. It has separate settings from
-Lobbycard and replaces older official Test builds. Install beta updates
-manually from [GitHub prereleases](https://github.com/prsmstudio/lobbycard/releases).
-
-Launch and offline rendering passed on an Android TV 7.1 emulator. Please
-report installation, rendering and Projectivy rotation results on physical
-Fire TV hardware, including the model and Fire OS version.
+The release APK supports a first-generation Fire TV Stick 4K running Fire OS
+6.7.1.1. Select **Lobbycard** in Projectivy. Lobbycard Test has separate settings
+and upgrades older official Test builds. Install beta updates manually from
+[GitHub prereleases](https://github.com/prsmstudio/lobbycard/releases).
 
 ## Install on Android TV
 
 ### Install the release APK
 
-Download the signed [lobbycard-1.0.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.0/lobbycard-1.0.0.apk)
+Download the signed [lobbycard-1.0.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.0.1/lobbycard-1.0.1.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.0.0.apk
+adb install -r lobbycard-1.0.1.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x, manually install 1.0.0 over the signed app to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.0.1 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
