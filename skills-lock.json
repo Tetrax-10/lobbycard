@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "apple-design": {
+      "commit": "1a49b2289d23e34be196334786c8d176827586a5",
+      "computedHash": "679e732073125978df4d9dac4c81d6dda4d40ae45c9841711749e647acb9a30f",
+      "skillPath": "SKILL.md",
+      "source": "dickwu/apple-design-skill",
+      "sourceType": "github"
+    },
+    "tvos-design-guidelines": {
+      "commit": "571fd52e2d9705253a73b8f919a424ff95ad5bbe",
+      "computedHash": "678a8da539378fefa08578781138888fa38db8a257880d851fb9c9ec048e385c",
+      "skillPath": "skills/tvos/SKILL.md",
+      "source": "ehmo/platform-design-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
