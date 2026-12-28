@@ -18,24 +18,39 @@ internal data class Availability(
     val cinemas: Boolean = true,
     val streaming: Boolean = true,
     val purchases: Boolean = false,
-    val names: Boolean = true,
+    val servicesFirst: Boolean = false,
+    val divider: Boolean = true,
     val limit: Int = 3,
 ) {
     val country get() = region.ifEmpty { Locale.getDefault().country.takeIf { it in countries } ?: "US" }
+    val countryName get() = countryNames[country] ?: country
+    val regionLabel get() = if (region.isEmpty()) "Auto · $countryName" else countryName
     val providers get() = mode != AvailabilityMode.OFF && (streaming || purchases)
 
     fun toJson() = JSONObject().put("mode", mode.name).put("region", region)
         .put("dates", dates).put("countdown", countdown).put("cinemas", cinemas)
-        .put("streaming", streaming).put("purchases", purchases).put("names", names).put("limit", limit)
+        .put("streaming", streaming).put("purchases", purchases).put("limit", limit)
+        .put("servicesFirst", servicesFirst).put("divider", divider)
 
     companion object {
         val countries by lazy { Locale.getISOCountries().sorted() }
+        private val countryNames by lazy {
+            countries.associateWith { Locale.Builder().setRegion(it).build().getDisplayCountry(Locale.ENGLISH) }
+        }
+        private val alphabetical by lazy { countries.sortedBy { countryNames.getValue(it) } }
+        fun regionsMatching(query: String): List<String> {
+            val text = query.trim()
+            if (text.isEmpty()) return listOf("") + alphabetical
+            return alphabetical.filter { it.equals(text, true) || countryNames.getValue(it).contains(text, true) }
+                .sortedByDescending { it.equals(text, true) }
+        }
         fun parse(obj: JSONObject?) = if (obj == null) Availability() else Availability(
             mode = AvailabilityMode.entries.find { it.name == obj.optString("mode") } ?: AvailabilityMode.AUTO,
             region = obj.optString("region").takeIf { it in countries }.orEmpty(),
             dates = obj.optBoolean("dates", true), countdown = obj.optBoolean("countdown", true),
             cinemas = obj.optBoolean("cinemas", true), streaming = obj.optBoolean("streaming", true),
-            purchases = obj.optBoolean("purchases", false), names = obj.optBoolean("names", true),
+            purchases = obj.optBoolean("purchases", false),
+            servicesFirst = obj.optBoolean("servicesFirst"), divider = obj.optBoolean("divider", true),
             limit = obj.optInt("limit", 3).coerceIn(1, 5),
         )
     }
@@ -44,7 +59,68 @@ internal data class Availability(
 private val dateFormat = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH)
 private fun date(value: String) = runCatching { LocalDate.parse(value.take(10)) }.getOrNull()
 
-/** Empty means keep the selected ratings. Current offers never supply future dates. */
+private val providerPath = Regex("/[A-Za-z0-9_-]+\\.(jpg|png|webp)")
+private val channelSuffix = Regex("""\s+(?:(?:amazon|apple tv|roku premium) channel|on u-next)$""")
+private val planSuffix = Regex("""\s+(?:(?:standard |basic |free )?with ads|premium(?: plus)?|essential|kids|store)$""")
+private data class Service(val path: String, val priority: Int)
+
+/** Group plans by service, not by the storefront that sells the channel. */
+private fun serviceFamily(offer: JSONObject, id: Int): Pair<String, Int> {
+    val name = offer.text("provider_name").lowercase()
+    val direct = name.replace(channelSuffix, "")
+    val base = direct.replace(planSuffix, "")
+    val family = when (id) {
+        8, 175, 1796 -> "netflix"
+        9, 10, 119, 613, 2100 -> "primevideo"
+        2, 350, 2243 -> "appletv"
+        531, 582, 633, 1853, 2303, 2304, 2616 -> "paramountplus"
+        1825, 1899, 2284 -> "hbomax"
+        386, 387, 2553 -> "peacock"
+        else -> when (val key = base.replace("+", "plus").replace(" ", "")) {
+            "amazonvideo", "amazonprimevideo" -> "primevideo"
+            "appletvplus" -> "appletv"
+            "max" -> "hbomax"
+            "" -> "id:$id"
+            else -> key
+        }
+    }
+    val priority = when {
+        id == 386 -> 0 // Peacock Premium is the base plan.
+        name != direct || id in listOf(582, 633, 1853, 1825, 2243, 2284, 2553) -> 2
+        direct != base || id in listOf(2, 10, 175, 387, 613, 1796, 2100, 2303, 2304, 2616) -> 1
+        else -> 0
+    }
+    return family to priority
+}
+
+/** A service group accompanies scores; only release information replaces them. */
+internal fun List<Badge>.withRatings(ratings: List<Badge>) =
+    if (all { it.icon == "provider" }) ratings + this else this
+
+private fun Availability.services(obj: JSONObject): List<Badge> = buildList {
+    val offers = obj.optJSONObject("watch/providers")?.optJSONObject("results")?.optJSONObject(country)
+        ?: return@buildList
+    val types = buildList {
+        if (streaming) addAll(listOf("flatrate", "free", "ads"))
+        if (purchases) addAll(listOf("rent", "buy"))
+    }
+    // Keep the first slot, but allow a later direct offer to replace its channel logo.
+    val families = linkedMapOf<String, Service>()
+    val seen = mutableSetOf<Int>()
+    for (type in types) for (offer in offers.optJSONArray(type).objects()) {
+        val id = offer.optInt("provider_id")
+        val path = offer.text("logo_path")
+        if (id <= 0 || !providerPath.matches(path) || !seen.add(id)) continue
+        val (family, rank) = serviceFamily(offer, id)
+        val priority = rank + if (type == "rent" || type == "buy") 3 else 0
+        if (priority < (families[family]?.priority ?: Int.MAX_VALUE)) families[family] = Service(path, priority)
+    }
+    for (service in families.values.distinctBy { it.path }.take(limit)) {
+        add(Badge("provider", "", "", service.path))
+    }
+}
+
+/** Current offers never supply future dates. */
 internal fun Availability.badges(movie: Boolean, obj: JSONObject, rated: Boolean, today: LocalDate,
                                  nowPlaying: () -> Boolean): List<Badge> {
     if (mode == AvailabilityMode.OFF || (rated && mode == AvailabilityMode.MISSING)) return emptyList()
@@ -63,8 +139,9 @@ internal fun Availability.badges(movie: Boolean, obj: JSONObject, rated: Boolean
     val runs = wide + limited
     val returning = if (cinemas && theater != null && theater < today)
         runs.filter { it >= today }.minOrNull() else null
-    if (!upcoming && ((mode == AvailabilityMode.UPCOMING && returning == null) || (mode == AvailabilityMode.AUTO && rated)))
-        return emptyList()
+    if (!upcoming && mode == AvailabilityMode.UPCOMING && returning == null) return emptyList()
+    val services = if (providers && (!upcoming || launch == today)) services(obj) else emptyList()
+    if (!upcoming && mode == AvailabilityMode.AUTO && rated) return services
     val showing = movie && cinemas && (runs.filter { it <= today }.maxOrNull() ?: premiere)?.let {
         it <= today && it >= today.minusDays(90)
     } == true && nowPlaying()
@@ -94,21 +171,7 @@ internal fun Availability.badges(movie: Boolean, obj: JSONObject, rated: Boolean
         } else if (showing && dates && theater != null) {
             add(Badge("calendar", "Theatrical release", theater.format(dateFormat)))
         }
-        if (providers && (!upcoming || launch == today)) {
-            val offers = obj.optJSONObject("watch/providers")?.optJSONObject("results")?.optJSONObject(country)
-            val types = buildList {
-                if (streaming) add("flatrate" to "Stream")
-                if (purchases) { add("rent" to "Rent"); add("buy" to "Buy") }
-            }
-            val seen = mutableSetOf<Int>()
-            for ((type, action) in types) for (offer in offers?.optJSONArray(type).objects()) {
-                val name = offer.text("provider_name").take(40)
-                val id = offer.optInt("provider_id")
-                if (seen.size >= limit || id <= 0 || name.isBlank() || !seen.add(id)) continue
-                val label = if (seen.size == 1) "$action · JustWatch" else action
-                add(Badge("provider", label, name, offer.text("logo_path")))
-            }
-        }
+        addAll(services)
         val revenue = obj.optLong("revenue")
         if (showing && target == null && revenue > 0 && none { it.icon == "provider" }) {
             val amount = when {

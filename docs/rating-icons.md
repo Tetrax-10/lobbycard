@@ -19,3 +19,13 @@ For Verified Hot, Lobbycard checks the movie’s TMDB ID against
 [Kometa’s list on MDBList](https://mdblist.com/lists/k0meta/verifiedhotmovies).
 If that lookup fails, Lobbycard displays the standard audience icon.
 The award list never supplies titles for rotation.
+
+## Where to watch
+
+The offline Android preview uses five 92 px TMDB provider images:
+[Apple TV](https://image.tmdb.org/t/p/w92/aeDW7YrusPzEnc2KJIptzfdxR4F.png),
+[Plex](https://image.tmdb.org/t/p/w92/c9uUCqNjgwqgv9K6NlwDpmDQSjg.png),
+[Prime Video](https://image.tmdb.org/t/p/w92/hZcSuXWwGHuXFqlxbDa4Vg4ry3S.png),
+[Disney+](https://image.tmdb.org/t/p/w92/iLCmLLMD70OxdD9URgc9pHUpwV.png) and
+[Netflix](https://image.tmdb.org/t/p/w92/gkBLKY6aHLKHmlyUlZW21l6hW4X.png).
+Actual offers and their logos come from regional JustWatch listings via TMDB.

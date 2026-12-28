@@ -9,6 +9,17 @@ import java.time.LocalDate
 class AvailabilityTest {
     private val today = LocalDate.parse("2026-12-27")
     private val options = Availability(region = "US")
+    @Test fun countryPickerUsesFullNamesAndPreservesCodes() {
+        val all = Availability.regionsMatching("")
+        assertEquals("", all.first())
+        assertEquals(Availability.countries.size + 1, all.size)
+        assertEquals("United States", options.regionLabel)
+        assertTrue(Availability().regionLabel.startsWith("Auto · "))
+        assertEquals("BE", Availability.regionsMatching(" belgiUm ").single())
+        assertEquals("GB", Availability.regionsMatching("gb").first())
+        assertTrue(Availability.regionsMatching("no such country").isEmpty())
+        assertTrue(all.indexOf("BE") < all.indexOf("US"))
+    }
     @Test fun onlyAvailabilityCardsExpireAtMidnight() {
         val card = Server("localhost:5000", Theme.COLOR).parse("""{"title":"Film","imageUrl":"/image/1.jpg",
             "availabilityDay":"2026-12-27"}""")
@@ -35,7 +46,7 @@ class AvailabilityTest {
         assertEquals("calendar", options.badges(true, title, false, today) { false }.first().icon)
         assertTrue(options.copy(mode = AvailabilityMode.OFF).badges(true, title, false, today) { true }.isEmpty())
         assertTrue(french.copy(mode = AvailabilityMode.MISSING).badges(true, title, true, today) { false }.isEmpty())
-        val look = Look(availability = french.copy(names = false, limit = 5, purchases = true))
+        val look = Look(availability = french.copy(servicesFirst = true, divider = false, limit = 5, purchases = true))
         assertEquals(look, Look.parse(look.signature()))
     }
 
@@ -60,14 +71,35 @@ class AvailabilityTest {
         assertTrue(rows(0).isEmpty())
     }
 
+    @Test fun mainServiceWinsEvenWhenListedBeyondTheLimit() {
+        val offers = JSONObject("""{"watch/providers":{"results":{"US":{"flatrate":[
+            {"provider_id":1796,"provider_name":"Netflix Standard with Ads","logo_path":"/ads.png"},
+            {"provider_id":175,"provider_name":"Netflix Kids","logo_path":"/kids.png"},
+            {"provider_id":197,"provider_name":"BritBox Amazon Channel","logo_path":"/channel.png"},
+            {"provider_id":9,"provider_name":"Amazon Prime Video","logo_path":"/prime.png"},
+            {"provider_id":8,"provider_name":"Netflix","logo_path":"/netflix.png"},
+            {"provider_id":151,"provider_name":"BritBox","logo_path":"/brit.png"},
+            {"provider_id":1825,"provider_name":"HBO Max Amazon Channel","logo_path":"/max.png"}]}}}}""")
+        fun logos(limit: Int) = options.copy(limit = limit).badges(true, offers, true, today) { false }.map { it.logo }
+        assertEquals(listOf("/netflix.png", "/brit.png", "/prime.png"), logos(3))
+        assertEquals(logos(3) + "/max.png", logos(5))
+    }
+
     @Test fun offersUseOnlyTheSelectedRegionAndPreferSubscription() {
         val offers = JSONObject("""{"watch/providers":{"results":{"US":{
             "flatrate":[{"provider_name":"Netflix","provider_id":8,"logo_path":"/n.jpg"}],
-            "rent":[{"provider_name":"Netflix","provider_id":8},{"provider_name":"Apple TV","provider_id":2}]}}}}""")
-        fun rows(a: Availability) = a.badges(true, offers, false, today) { false }
-        assertEquals(listOf("Netflix"), rows(options).map { it.value })
-        assertEquals(listOf("Stream · JustWatch", "Rent"), rows(options.copy(purchases = true)).map { it.label })
+            "free":[{"provider_id":9},{"provider_id":10,"logo_path":"/plex.jpg"}],
+            "ads":[{"provider_id":11,"logo_path":"/plex.jpg"}],
+            "rent":[{"provider_id":8,"logo_path":"/n2.jpg"},{"provider_id":2,"logo_path":"/apple.png"}]}}}}""")
+        fun rows(a: Availability) = a.badges(true, offers, true, today) { error("No cinema check") }
+        assertEquals(listOf("/n.jpg", "/plex.jpg"), rows(options).map { it.logo })
+        assertEquals(listOf("/n.jpg", "/plex.jpg", "/apple.png"), rows(options.copy(purchases = true)).map { it.logo })
         assertEquals(1, rows(options.copy(purchases = true, limit = 1)).size)
         assertTrue(rows(options.copy(region = "FR")).isEmpty())
+        assertTrue(rows(options.copy(mode = AvailabilityMode.MISSING)).isEmpty())
+        assertTrue(rows(options.copy(streaming = false)).isEmpty())
+        offers.put("vote_average", 8.0)
+        val film = filmDetails(false, offers, null, look = Look(availability = options), today = today)
+        assertEquals(listOf("tmdb", "provider", "provider"), film.badges.map { it.icon })
     }
 }

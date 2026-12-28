@@ -12,6 +12,15 @@ import wallpaper_engine as engine
 
 
 class LookTests(unittest.TestCase):
+    def test_only_black_wordmarks_are_whitened(self):
+        image = engine.Image.new("RGBA", (10, 10), "#090909")
+        self.assertTrue(engine.black_wordmark(image))
+        image.putpixel((0, 0), (255, 0, 32, 255))
+        image.putpixel((1, 0), (0, 0, 221, 255))
+        self.assertFalse(engine.black_wordmark(image))
+        self.assertFalse(engine.black_wordmark(engine.Image.new("RGBA", (1, 1), "#400000")))
+        self.assertFalse(engine.black_wordmark(engine.Image.new("RGBA", (1, 1))))
+
     def test_regional_availability_and_rollover(self):
         from datetime import date, timedelta
         import availability
@@ -43,6 +52,63 @@ class LookTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 look.normalize_look({"availability": bad}, strict=True)
 
+    def test_streaming_alongside_ratings(self):
+        from datetime import date
+        import availability
+        details = {"watch/providers": {"results": {"US": {
+            "flatrate": [{"provider_id": 1, "logo_path": "/a.png"}, {"provider_id": 2}],
+            "free": [{"provider_id": 3, "logo_path": "/b.jpg"}],
+            "ads": [{"provider_id": 4, "logo_path": "/b.jpg"}],
+            "rent": [{"provider_id": 1, "logo_path": "/dup.jpg"}, {"provider_id": 5, "logo_path": "/c.jpg"}]
+        }}}}
+        def logos(**options):
+            rows = availability.badges(availability.normalize(options), True, details, True, date.today(),
+                                       lambda: self.fail("Unexpected cinema check"))
+            return [row[3] for row in rows]
+        self.assertEqual(logos(), ["/a.png", "/b.jpg"])
+        self.assertEqual(logos(purchases=True), ["/a.png", "/b.jpg", "/c.jpg"])
+        self.assertEqual(logos(limit=1), ["/a.png"])
+        for config in ({"mode": "MISSING"}, {"mode": "UPCOMING"}, {"streaming": False}, {"region": "FR"}):
+            self.assertEqual(logos(**config), [])
+        for key in ("servicesFirst", "divider"):
+            with self.assertRaises(ValueError):
+                availability.normalize({key: 1}, strict=True)
+
+    def test_service_family_priority_before_limit(self):
+        import availability
+        offers = [(1796, "Netflix Standard with Ads"), (175, "Netflix Kids"),
+                  (197, "BritBox Amazon Channel"), (9, "Amazon Prime Video"),
+                  (8, "Netflix"), (151, "BritBox"), (1825, "HBO Max Amazon Channel")]
+        rows = [{"provider_id": key, "provider_name": name, "logo_path": f"/{key}.png"} for key, name in offers]
+        data = {"watch/providers": {"results": {"US": {"flatrate": rows}}}}
+        def logos(limit):
+            return [row[3] for row in availability._services(availability.normalize({"limit": limit}), data, "US")]
+        self.assertEqual(logos(3), ["/8.png", "/151.png", "/9.png"])
+        self.assertEqual(logos(5), logos(3) + ["/1825.png"])
+
+    def test_single_service_box_and_divider(self):
+        logos = [("provider", "", "", engine.Image.new("RGBA", (92, 92), color))
+                 for color in ("red", "blue", "green")]
+        def render(rows, first, divider=True, order=("imdb",)):
+            image = engine.Image.new("RGB", (3840, 480))
+            with patch.object(engine, "_frosted_box", wraps=engine._frosted_box) as boxes:
+                end, height = engine.draw_ratings(image, 230, 100, {"imdb": "8.0"}, None, order,
+                                                  release_rows=rows, services_first=first, divider=divider)
+            return image, end, [call.args[1] for call in boxes.call_args_list]
+        image, end, boxes = render(logos, True)
+        self.assertEqual(len(boxes), 2)
+        self.assertEqual(boxes[1], 230 + 406 + 80)
+        self.assertEqual(image.getpixel((309, 178)), (255, 0, 0))
+        self.assertEqual(image.getpixel((257, 127)), (38, 38, 38))
+        self.assertEqual(image.getpixel((676, 178)), (85, 85, 85))
+        last, other_end, boxes = render(logos, False)
+        self.assertEqual(end, other_end)
+        self.assertEqual(last.getpixel((boxes[1] + 203, 178)), (0, 0, 255))
+        self.assertEqual(render(logos, True, False)[1], end - 48)
+        self.assertEqual(render(logos, True, order=())[1:], (636, [230]))
+        self.assertEqual(render([("provider", "", "", None)], True)[1:], render([], True)[1:])
+        self.assertEqual(render([], True, order=())[1:], (230, []))
+
     def test_mdblist_values_and_legacy_cache_refresh(self):
         data = {"score": 91, "score_average": 93, "ratings": [
             {"source": "rogerebert", "value": 4.0, "votes": None},
@@ -63,11 +129,19 @@ class LookTests(unittest.TestCase):
             memory = {"tt1": {"ratings": {"imdb": "8"}}}
             lookup = engine.batch_ratings(memory)
             self.assertEqual(lookup("tt1", 1, True), {**expected, "rt_verified": True})
-            memory["tt2"] = {"ratings": expected, "ratings_version": 2}
+            memory["tt2"] = {"ratings": expected, "ratings_version": engine.RATINGS_VERSION}
             self.assertEqual(lookup("tt2", 2, True), expected)
             self.assertEqual(lookup("tt2", 1, False), expected)
             self.assertEqual(fetch.call_count, 1)
             verified.assert_called_once()
+
+    def test_zero_percent_with_votes_is_still_a_rating(self):
+        ratings = engine.parse_mdblist_ratings({"ratings": [
+            {"source": "tomatoes", "votes": 10, "value": 0},
+            {"source": "popcorn", "votes": 0, "value": 0}]})
+        self.assertEqual(ratings, {"rt_critics": "0%"})
+        self.assertEqual(engine._rating_values(ratings, None)["rt"], "0%")
+        self.assertEqual(engine.rt_logo("0%", None), "rt-rotten")
 
     def test_rating_strip_order_skips_missing_scores_and_fits_all_providers(self):
         ratings = {"rt_audience": "93%", "imdb": "8.5", "myanimelist": "8.7"}
@@ -76,7 +150,9 @@ class LookTests(unittest.TestCase):
             engine.draw_ratings(canvas, 0, 0, ratings, None, ["rt_critics", "myanimelist", "rt_audience"])
             self.assertEqual([call.args[3] for call in draw.call_args_list], ["myanimelist", "rt_audience"])
             engine.draw_ratings(canvas, 0, 0, ratings, None, ["rt"])
-            self.assertEqual(draw.call_args.args[4], "N/A - 93%")
+            self.assertEqual(draw.call_args.args[4:7], ("93%", "RT Audience", "rt-hot"))
+            engine.draw_ratings(canvas, 0, 0, {"rt_critics": "77%", "rt_certified": True}, None, ["rt"])
+            self.assertEqual(draw.call_args.args[4:7], ("77%", "RT Critics", "rt-certified"))
         order = [key for key in look.RATING_KEYS if key != "rt"]
         scores = dict.fromkeys(order, "10.0")
         scores.update(rt_critics="100%", rt_audience="100%")
@@ -84,6 +160,21 @@ class LookTests(unittest.TestCase):
         self.assertLessEqual(end, 3610 + len(order))
         self.assertLessEqual(height, 204)
         self.assertGreater(end, 2400)
+
+    def test_rating_backups_only_fill_missing_slots(self):
+        settings = look.normalize_look({"ratings": {"movie": ["rt", "imdb"], "tv": ["imdb"],
+            "tvMinimum": 2, "splitTvRt": True, "backups": ["imdb", "rt", "trakt", "tmdb"]}})["ratings"]
+        values = engine._rating_values({"imdb": "8.1", "rt_critics": "77%", "trakt": "83"}, 7.9)
+        self.assertEqual(look.visible_ratings(settings, True, values), ["rt", "imdb"])
+        settings["fallback"] = True
+        self.assertEqual(look.visible_ratings(settings, True, values), ["rt", "imdb", "trakt"])
+        self.assertEqual(look.visible_ratings(settings, False, values), ["imdb", "rt_critics"])
+        self.assertEqual(look.visible_ratings(settings, True, {"imdb": "8.1", "trakt": "83", "tmdb": "7.9"}),
+                         ["imdb", "trakt", "tmdb"])
+        self.assertEqual(look.visible_ratings(settings, True, {}), [])
+        for invalid in ({"movieMinimum": -1}, {"tvMinimum": 11}, {"fallback": 1}, {"backups": ["rt_critics"]}):
+            with self.assertRaises(ValueError):
+                look.normalize_look({"ratings": invalid}, strict=True)
 
     def test_provider_name_size_only_affects_visible_names(self):
         self.assertEqual(look.RATING_LABELS["score"], "MDBList")

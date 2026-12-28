@@ -60,7 +60,13 @@ internal fun badgeList(movie: Boolean, score: Double, ratings: JSONArray?) =
 internal fun allRatingBadges(score: Double, ratings: JSONArray?, metadata: JSONObject? = null,
                              verifiedHot: Boolean = false) = buildList {
     val rows = ratings.objects().filter {
-        (it.optInt("votes") > 0 || it.text("source") == "rogerebert") && it.optDouble("value") > 0
+        val source = it.text("source")
+        val value = it.optDouble("value")
+        val valid = when (source) {
+            "tomatoes", "tomatoesaudience", "popcorn" -> value in 0.0..100.0
+            else -> value > 0
+        }
+        valid && (it.optInt("votes") > 0 || source == "rogerebert")
     }
     val values = rows.associate { it.text("source") to it.text("value") }
     values["imdb"]?.let { add(Badge("imdb", "IMDB", it)) }
@@ -72,8 +78,12 @@ internal fun allRatingBadges(score: Double, ratings: JSONArray?, metadata: JSONO
     val certified = rows.any { it.text("source") == "tomatoes" && it.optInt("fresh") == 1 }
     if (critics != null || audience != null) {
         val icon = 1 + (if ((critics ?: 0) < 60) 2 else 0) + (if ((audience ?: 0) < 60) 1 else 0)
-        fun percent(value: Int?) = if (value == null) "N/A" else "$value%"
-        add(Badge("rt$icon", "Rotten Tomatoes", "${percent(critics)} - ${percent(audience)}",
+        val label = when {
+            critics == null -> "RT Audience"
+            audience == null -> "RT Critics"
+            else -> "Rotten Tomatoes"
+        }
+        add(Badge("rt$icon", label, listOfNotNull(critics, audience).joinToString(" - ") { "$it%" },
             rtLogo(critics, audience, certified, verifiedHot)))
         if (critics != null) add(Badge("rt_critics", "RT Critics", "$critics%", rtLogo(critics, null, certified)))
         if (audience != null) add(Badge("rt_audience", "RT Audience", "$audience%", rtLogo(null, audience, verified = verifiedHot)))
@@ -139,7 +149,7 @@ internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?,
         obj.text(if (movie) "release_date" else "first_air_date").take(4), duration,
         obj.text("tagline"), obj.text("overview"), cert.orEmpty(),
         obj.optJSONArray("genres").objects().joinToString(", ") { it.text("name") },
-        availability.ifEmpty { allRatings })
+        availability.withRatings(allRatings))
 }
 
 internal fun filterMedia(items: List<TitleId>, media: MediaFilter): List<TitleId> =

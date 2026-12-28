@@ -19,6 +19,15 @@ android {
     buildFeatures { buildConfig = true }
     namespace = "tv.lobbycard"
     compileSdk = libs.versions.compileSdk.get().toInt()
+    splits {
+        abi {
+            // Distribution builds keep one shared version code for universal OTA updates.
+            isEnable = providers.gradleProperty("lobbycardApkSplits").orNull == "true"
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
     defaultConfig {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = libs.versions.appId.get()

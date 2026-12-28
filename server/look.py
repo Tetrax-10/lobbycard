@@ -24,6 +24,7 @@ RATING_LABELS = {
     "score": "MDBList",
 }
 RATING_KEYS = tuple(RATING_LABELS)
+BACKUP_KEYS = tuple(key for key in RATING_KEYS if key not in ("rt_critics", "rt_audience"))
 
 BACKDROP_SCALE_MIN, BACKDROP_SCALE_MAX = 0.66, 1.00
 GRAIN_MIN, GRAIN_MAX = 0, 25
@@ -41,6 +42,10 @@ DEFAULT_LOOK = {
     "ratings": {
         "movie": ["imdb", "letterboxd", "rt"],
         "tv": ["imdb", "tmdb", "rt", "trakt"],
+        "fallback": False,
+        "movieMinimum": 3,
+        "tvMinimum": 3,
+        "backups": ["letterboxd", "imdb", "tmdb", "rt", "trakt", "metacritic", "score", "rogerebert"],
     },
 }
 
@@ -116,8 +121,20 @@ def normalize_look(data=None, strict=False):
         labels = DEFAULT_LOOK["ratingLabels"]
     out["ratingLabels"] = labels
     out["availability"] = availability.normalize(data.get("availability", {}), strict)
-    out["ratings"] = {}
+    fallback = ratings.get("fallback", False)
+    if strict and not isinstance(fallback, bool):
+        raise ValueError("ratings.fallback must be a boolean")
+    defaults = DEFAULT_LOOK["ratings"]["backups"]
+    backups = _rating_list(ratings.get("backups", defaults), "backups", defaults, strict)
+    if strict and any(key not in BACKUP_KEYS for key in backups):
+        raise ValueError("Use rt for the Rotten Tomatoes backup")
+    out["ratings"] = {"fallback": fallback is True, "backups": [key for key in backups if key in BACKUP_KEYS]}
     for media in ("movie", "tv"):
+        key = media + "Minimum"
+        minimum = ratings.get(key, 3)
+        if strict and (type(minimum) is not int or not 0 <= minimum <= 10):
+            raise ValueError(f"ratings.{key} must be an integer from 0 to 10")
+        out["ratings"][key] = min(10, max(0, minimum)) if type(minimum) is int else 3
         default = DEFAULT_LOOK["ratings"][media]
         if media in ratings:
             try:
@@ -167,6 +184,21 @@ def save_look(data):
 
 def rating_order(look, is_movie):
     return normalized(look)["ratings"]["movie" if is_movie else "tv"]
+
+
+def visible_ratings(settings, movie, values):
+    media = "movie" if movie else "tv"
+    visible = [key for key in settings[media] if values.get(key)]
+    if not settings["fallback"]:
+        return visible
+    split = settings.get("splitMovieRt" if movie else "splitTvRt")
+    for key in settings["backups"]:
+        for choice in (("rt_critics", "rt_audience") if key == "rt" and split else (key,)):
+            if len(visible) >= settings[media + "Minimum"]:
+                return visible
+            if choice not in visible and values.get(choice):
+                visible.append(choice)
+    return visible
 
 
 def normalized(look):

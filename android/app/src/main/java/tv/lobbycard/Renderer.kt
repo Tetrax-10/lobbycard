@@ -14,6 +14,22 @@ internal enum class Resolution(val label: String, val width: Int, val height: In
     UHD("4K", 3840, 2160), HD("1080p", 1920, 1080)
 }
 
+/** A dark average can also mean black lettering with brightly colored outlines. */
+internal fun blackWordmark(pixels: IntArray): Boolean {
+    var visible = 0
+    var black = 0
+    for (pixel in pixels) {
+        if (pixel ushr 24 <= 30) continue
+        visible++
+        val r = pixel ushr 16 and 255
+        val g = pixel ushr 8 and 255
+        val b = pixel and 255
+        val brightest = maxOf(r, g, b)
+        if (brightest <= 65 && brightest - minOf(r, g, b) <= 12) black++
+    }
+    return visible > 0 && black * 100 >= visible * 99
+}
+
 internal class Renderer(private val context: Context) {
     private val light = context.bundledFont(R.font.inter_light)
     private val italic = context.bundledFont(R.font.inter_light_italic)
@@ -48,20 +64,16 @@ internal class Renderer(private val context: Context) {
         logo.getPixels(pixels, 0, w, 0, 0, w, h)
         val opaque = pixels.count { Color.alpha(it) == 255 } > pixels.size * .85
         val corner = pixels.first()
-        var sum = 0.0
-        var visible = 0
-        for (i in pixels.indices) {
+        if (opaque) for (i in pixels.indices) {
             val c = pixels[i]
-            if (opaque && abs(Color.red(c) - Color.red(corner)) < 30 &&
+            if (abs(Color.red(c) - Color.red(corner)) < 30 &&
                 abs(Color.green(c) - Color.green(corner)) < 30 && abs(Color.blue(c) - Color.blue(corner)) < 30) {
                 pixels[i] = 0
-            } else if (Color.alpha(c) > 30) {
-                sum += .299 * Color.red(c) + .587 * Color.green(c) + .114 * Color.blue(c)
-                visible++
             }
         }
-        if (sum < visible * 80.0) for (i in pixels.indices) pixels[i] = pixels[i] or 0xffffff
-        logo.setPixels(pixels, 0, w, 0, 0, w, h)
+        val whiten = blackWordmark(pixels)
+        if (whiten) for (i in pixels.indices) pixels[i] = pixels[i] or 0xffffff
+        if (opaque || whiten) logo.setPixels(pixels, 0, w, 0, 0, w, h)
         val scale = min(1000f / w, 452f / h)
         canvas.drawBitmap(logo, null, RectF(left, 670 - h * scale, left + w * scale, 670f), imagePaint)
     }
@@ -94,12 +106,6 @@ internal class Renderer(private val context: Context) {
                 canvas.drawLine(x, y, x, y-21, pen)
                 canvas.drawLine(x, y, x+15, y+10, pen)
             }
-            "provider" -> {
-                canvas.drawCircle(x, y, 35f, pen)
-                canvas.drawLine(x-9, y-15, x+15, y, pen)
-                canvas.drawLine(x+15, y, x-9, y+15, pen)
-                canvas.drawLine(x-9, y+15, x-9, y-15, pen)
-            }
             "revenue" -> {
                 canvas.drawCircle(x, y, 35f, pen)
                 val dollar = text(medium, 46, Color.WHITE)
@@ -123,12 +129,12 @@ internal class Renderer(private val context: Context) {
         }
         segment(listOf(film.year, film.duration).filter { it.isNotBlank() }.joinToString(" • "))
         if (strip == null) return 813f
-        val badges = rows.map {
-            if (it.icon == "provider" && !look.availability.names &&
-                (it.logo in film.providerLogos || it.logo == "sample"))
-                it.copy(value = it.label.substringBefore(" · "), label = it.label.substringAfter(" · ", ""))
-            else it
+        val (providers, badges) = rows.partition { it.icon == "provider" }
+        val options = look.availability
+        val logos = providers.take(options.limit).mapNotNull { badge ->
+            film.providerLogos[badge.logo]?.let { runCatching { decode(it, 65536) }.getOrNull() }
         }
+        if (badges.isEmpty() && logos.isEmpty()) return 813f
         val score = text(medium, 60, Color.WHITE)
         val compact = badges.size > 6
         val ratings = badges.any { ratingKey(it.icon) != null }
@@ -136,7 +142,8 @@ internal class Renderer(private val context: Context) {
         val baseSize = if (compact) 36 else 42
         val nameSize = Math.round(baseSize * look.ratingLabelSize / 100f)
         val label = text(light, nameSize)
-        val offset = (nameSize - baseSize) / 2f
+        // Center both lines together, allowing for the label's cap height and score descenders.
+        val offset = (nameSize - 42) * .375f
         val inset = if (compact) 115f else 165f
         val padding = if (compact) 24f else 44f
         val gap = if (compact) 16f else 32f
@@ -144,7 +151,14 @@ internal class Renderer(private val context: Context) {
             val nameWidth = if (showNames) label.measureText(it.label) else 0f
             inset + padding + maxOf(score.measureText(it.value), nameWidth)
         }
-        val naturalWidth = widths.sum() + gap * (badges.size - 1)
+        // 104 px tiles, 20 px between logos and 27 px of glass at either end (4K).
+        val serviceWidth = if (logos.isEmpty()) 0f else 54f + 104f * logos.size + 20f * (logos.size - 1)
+        val between = when {
+            logos.isEmpty() || badges.isEmpty() -> 0f
+            options.divider -> 80f
+            else -> gap
+        }
+        val naturalWidth = widths.sum() + gap * (badges.size - 1).coerceAtLeast(0) + serviceWidth + between
         val requested = look.ratingSize / 100f
         val scale = min(requested, (Backdrop.WIDTH - 2 * left) / naturalWidth)
         score.textSize *= scale
@@ -158,20 +172,56 @@ internal class Renderer(private val context: Context) {
             }
         }
         val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26ffffff }
-        x = left
-        for ((index, badge) in badges.withIndex()) {
-            val image = when {
-                ratings -> icon(badge.logo)
-                badge.icon == "provider" -> film.providerLogos[badge.logo]?.let {
-                    runCatching { decode(it, 65536) }.getOrNull()
-                }
-                else -> null
-            }
-            val width = widths[index] * scale
+        fun glass(width: Float) {
             val bounds = RectF(x, 813f, x + width, 813f + 157f * scale)
             val radius = 20f * scale
             canvas.drawRoundRect(bounds, radius, radius, panel)
             canvas.drawRoundRect(bounds, radius, radius, tint)
+        }
+        fun services() {
+            if (logos.isEmpty()) return
+            glass(serviceWidth * scale)
+            val tile = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val size = 104f * scale
+            val top = 813f + 26.5f * scale
+            for ((i, logo) in logos.withIndex()) {
+                val start = x + (27f + i * 124f) * scale
+                val factor = size / min(logo.width, logo.height)
+                tile.shader = BitmapShader(logo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                    setLocalMatrix(Matrix().apply {
+                        setScale(factor, factor)
+                        postTranslate(start + (size - logo.width * factor) / 2,
+                            top + (size - logo.height * factor) / 2)
+                    })
+                }
+                canvas.drawRoundRect(start, top, start + size, top + size, 19f * scale, 19f * scale, tile)
+                logo.recycle()
+            }
+            x += serviceWidth * scale
+        }
+        fun separate() {
+            if (between == 0f) return
+            if (options.divider) {
+                val center = x + between * scale / 2
+                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x55ffffff
+                    strokeWidth = 3f * scale
+                    strokeCap = Paint.Cap.ROUND
+                }
+                canvas.drawLine(center, 813f + 28f * scale, center, 813f + 129f * scale, stroke)
+            }
+            x += between * scale
+        }
+        x = left
+        if (options.servicesFirst) {
+            services()
+            separate()
+        }
+        for ((index, badge) in badges.withIndex()) {
+            if (index > 0) x += gap * scale
+            val image = if (ratings) icon(badge.logo) else null
+            val width = widths[index] * scale
+            glass(width)
             if (!ratings && image == null) {
                 canvas.save()
                 canvas.translate(x + (if (compact) 58f else 78.5f) * scale, 813f + 78.5f * scale)
@@ -187,10 +237,14 @@ internal class Renderer(private val context: Context) {
                 canvas.drawBitmap(image, null, RectF(cx - dx, cy - dy, cx + dx, cy + dy), imagePaint)
                 image.recycle()
             }
-            val baseline = if (showNames && badge.label.isNotEmpty()) 82f - offset else 100.5f
+            val baseline = if (showNames && badge.label.isNotEmpty()) 77f - offset else 100.5f
             canvas.drawText(badge.value, x + inset * scale, 813f + baseline * scale, score)
-            if (showNames) canvas.drawText(badge.label, x + inset * scale, 813f + (124f + offset) * scale, label)
-            x += width + gap * scale
+            if (showNames) canvas.drawText(badge.label, x + inset * scale, 813f + (129f + offset) * scale, label)
+            x += width
+        }
+        if (!options.servicesFirst) {
+            separate()
+            services()
         }
         return 813f + 157f * scale + 41f
     }

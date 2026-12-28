@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.2.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.2.1** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -12,20 +12,20 @@ Requirements:
 - Docker Engine with the Docker Compose plugin.
 - A host on the same trusted LAN as the Android TV, or a VPS with a DNS name for secure remote access.
 - A TMDB read token or API v3 key. Add an MDBList API key for rating badges;
-  server-generated feeds need at least two MDBList rating sources per title.
+  server-generated feeds normally require two scores unless availability is shown.
   Titles sent by the TV in Server mode render with TMDB alone.
 
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.2.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.2.1` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.2.0
+    image: ghcr.io/prsmstudio/lobbycard:1.2.1
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -107,6 +107,11 @@ both places: on the TV to browse lists and send titles, and in the server
 optional MDBList access for ratings. TV account credentials and Jellyfin
 actions stay on the TV.
 
+Version 1.2.1 accepts the TV's selected region, local date, service logo
+layout and rating backups. Streaming, rental and purchase offers come from
+JustWatch via TMDB and require no additional key. The server groups plans
+and channels for the same service before applying the logo limit.
+
 By default the gallery, generation and deletion controls share the same port
 and do not require authentication. Use that mode only on a trusted LAN and do
 not forward port `5000` to the internet. For internet access, enable the
@@ -115,7 +120,7 @@ built-in authentication and HTTPS proxy described under
 
 ## Secure remote access (VPS)
 
-Lobbycard 1.2.0 can be exposed through a domain name with HTTPS, admin sign-in
+Lobbycard 1.2.1 can be exposed through a domain name with HTTPS, admin sign-in
 and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
 existing unauthenticated LAN behavior.
 

@@ -8,6 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LookTest {
+    @Test fun onlyBlackWordmarksAreWhitened() {
+        val pixels = IntArray(100) { 0xff090909.toInt() }
+        assertTrue(blackWordmark(pixels))
+        pixels[0] = 0xffff0020.toInt()
+        pixels[1] = 0xff0000dd.toInt()
+        assertFalse(blackWordmark(pixels))
+        assertFalse(blackWordmark(intArrayOf(0xff400000.toInt(), 0)))
+        assertFalse(blackWordmark(intArrayOf(0)))
+    }
+
     @Test fun orderedRowsAndSplitScoresSurviveRoundTrip() {
         val moved = Look.DEFAULT.move(true, "letterboxd", -1)
         assertEquals(listOf("letterboxd", "imdb", "rt"), moved.rows(true).take(3))
@@ -33,7 +43,10 @@ class LookTest {
         val look = Look.DEFAULT.withRatings(true, keys)
         assertEquals(listOf("8.7", "4", "94", "9.1", "85%"),
             look.orderBadges(true, badges).map { it.value })
-        assertEquals("N/A - 85%", Look.DEFAULT.orderBadges(true, badges).single().value)
+        val audience = Look.DEFAULT.orderBadges(true, badges).single()
+        assertEquals("85%", audience.value)
+        assertEquals("RT Audience", audience.label)
+        assertEquals("rt-hot", audience.logo)
         assertTrue(look.orderBadges(true, allRatingBadges(0.0, null)).isEmpty())
         val items = JSONArray("""[{"media_type":"movie","id":1,"release_date":"2020-01-01",
             "original_language":"ja","genre_ids":[16],"backdrop_path":"/a.jpg"}]""")
@@ -41,6 +54,33 @@ class LookTest {
         assertTrue(mediaIds(items, today).isEmpty())
         assertEquals(1, mediaIds(items, today, includeAnime = true).size)
     }
+    @Test fun zeroPercentWithVotesIsStillARating() {
+        val rows = JSONArray("""[{"source":"tomatoes","votes":10,"value":0},
+            {"source":"popcorn","votes":0,"value":0}]""")
+        val badge = badgeList(true, 0.0, rows).single()
+        assertEquals("0%", badge.value)
+        assertEquals("rt-rotten", badge.logo)
+    }
+
+    @Test fun backupsFillGapsWithoutRepeatingOrDisplacingScores() {
+        val raw = JSONArray("""[{"source":"imdb","value":8.1,"votes":80},
+            {"source":"tomatoes","value":77,"votes":12,"fresh":1},{"source":"trakt","value":83,"votes":3}]""")
+        val all = allRatingBadges(7.9, raw)
+        val normal = Look(movieRatings = listOf("rt", "imdb"), tvRatings = listOf("imdb"))
+        val fallback = normal.copy(ratingFallback = true, tvMinimum = 2, backups = listOf("imdb", "rt", "trakt", "tmdb"))
+        assertEquals(fallback, Look.parse(fallback.signature()))
+        assertEquals(listOf("77%", "8.1"), normal.orderBadges(true, all).map { it.value })
+        assertEquals("rt-certified", normal.orderBadges(true, all).first().logo)
+        assertEquals("RT Critics", normal.orderBadges(true, all).first().label)
+        assertEquals(listOf("77%", "8.1", "83"), fallback.orderBadges(true, all).map { it.value })
+        assertEquals(listOf("8.1", "77%"), fallback.setSplitRt(false, true).orderBadges(false, all).map { it.value })
+        assertEquals(2, fallback.copy(movieMinimum = 1).orderBadges(true, all).size)
+        assertEquals(2, fallback.copy(backups = emptyList()).orderBadges(true, all).size)
+        assertEquals(listOf("8.1", "83", "7.9"), fallback.orderBadges(true,
+            all.filter { !it.icon.startsWith("rt") }).map { it.value })
+        assertTrue(fallback.orderBadges(true, emptyList()).isEmpty())
+    }
+
     @Test fun gradientDarkensOnlyTheFadedPartOfTheArtwork() {
         assertEquals(1f, Look(gradient = 0).artworkLight(.6f))
         assertEquals(.6f, Look.DEFAULT.artworkLight(.6f))

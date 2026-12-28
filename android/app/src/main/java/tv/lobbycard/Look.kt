@@ -18,6 +18,10 @@ internal data class Look(
     val tvRatings: List<String> = DEFAULT_TV_RATINGS,
     val splitMovieRt: Boolean = false,
     val splitTvRt: Boolean = false,
+    val ratingFallback: Boolean = false,
+    val movieMinimum: Int = 3,
+    val tvMinimum: Int = 3,
+    val backups: List<String> = DEFAULT_BACKUPS,
 ) {
     fun ratings(movie: Boolean): List<String> = if (movie) movieRatings else tvRatings
 
@@ -57,8 +61,17 @@ internal data class Look(
         val (rating, other) = badges.partition { ratingKey(it.icon) != null }
         val byKey = rating.associateBy { ratingKey(it.icon) }
         val ordered = ratings(movie).mapNotNull { byKey[it] }.toMutableList()
-        // Keep the old standalone fallback for movies that only have a TMDB score.
-        if (ordered.isEmpty() && movie && movieRatings == DEFAULT_MOVIE_RATINGS) {
+        if (ratingFallback) {
+            val minimum = if (movie) movieMinimum else tvMinimum
+            for (key in backups) {
+                val choices = if (key == "rt" && splitRt(movie)) RT_PARTS else listOf(key)
+                for (choice in choices) {
+                    if (ordered.size >= minimum) return ordered + other
+                    if (choice !in ratings(movie)) byKey[choice]?.let(ordered::add)
+                }
+            }
+        } else if (ordered.isEmpty() && movie && movieRatings == DEFAULT_MOVIE_RATINGS) {
+            // Preserve the existing TMDB-only Standalone experience without MDBList.
             rating.firstOrNull { it.icon == "tmdb" }?.let(ordered::add)
         }
         return ordered + other
@@ -74,6 +87,10 @@ internal data class Look(
         .put("availability", availability.toJson())
         .put("ratings", JSONObject()
             .put("movie", JSONArray(movieRatings))
+            .put("fallback", ratingFallback)
+            .put("movieMinimum", movieMinimum)
+            .put("tvMinimum", tvMinimum)
+            .put("backups", JSONArray(backups))
             .put("tv", JSONArray(tvRatings)).apply {
                 if (splitMovieRt) put("splitMovieRt", true)
                 if (splitTvRt) put("splitTvRt", true)
@@ -120,6 +137,8 @@ internal data class Look(
             "score" to "MDBList",
         )
         val RATING_KEYS = RATING_LABELS.keys.toList()
+        val BACKUP_KEYS = RATING_KEYS - RT_PARTS.toSet()
+        val DEFAULT_BACKUPS = listOf("letterboxd", "imdb", "tmdb", "rt", "trakt", "metacritic", "score", "rogerebert")
         val DEFAULT = Look()
 
         fun normalize(look: Look): Look {
@@ -137,6 +156,9 @@ internal data class Look(
                 ratingSize = look.ratingSize.coerceIn(RATING_SIZES),
                 ratingLabelSize = look.ratingLabelSize.coerceIn(RATING_SIZES),
                 movieRatings = order(true), tvRatings = order(false),
+                movieMinimum = look.movieMinimum.coerceIn(0, 10),
+                tvMinimum = look.tvMinimum.coerceIn(0, 10),
+                backups = look.backups.filter { it in BACKUP_KEYS }.distinct(),
                 splitMovieRt = split(true), splitTvRt = split(false),
             )
         }
@@ -165,6 +187,10 @@ internal data class Look(
                 gradient = if (gradient.isFinite()) gradient.roundToInt() else DEFAULT_GRADIENT,
                 movieRatings = keys("movie", DEFAULT_MOVIE_RATINGS),
                 tvRatings = keys("tv", DEFAULT_TV_RATINGS),
+                ratingFallback = ratings?.optBoolean("fallback") == true,
+                movieMinimum = ratings?.optInt("movieMinimum", 3) ?: 3,
+                tvMinimum = ratings?.optInt("tvMinimum", 3) ?: 3,
+                backups = keys("backups", DEFAULT_BACKUPS),
                 splitMovieRt = ratings?.optBoolean("splitMovieRt") == true,
                 splitTvRt = ratings?.optBoolean("splitTvRt") == true,
             ))

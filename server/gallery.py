@@ -546,6 +546,8 @@ def api_status():
     return jsonify({
         "supportsLook": True,
         "supportsAvailability": True,
+        "supportsServiceBox": True,
+        "supportsRatingFallback": True,
         "wallpapers": len({name for name, _ in files}),
         "bytes": sum(size for _, size in files),
         "job": job,

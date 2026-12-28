@@ -166,6 +166,12 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
             throw IOException("Update the server for custom looks, or reset Look to defaults.")
         }
         val availability = capabilities.optBoolean("supportsAvailability")
+        if (availability && look.availability.providers && !capabilities.optBoolean("supportsServiceBox")) {
+            throw IOException("Update the server for grouped service logos, or disable Streaming and Rent & buy.")
+        }
+        if (look.ratingFallback && !capabilities.optBoolean("supportsRatingFallback")) {
+            throw IOException("Update the server for rating backups, or turn off Rating fallback.")
+        }
         if (!availability && look.availability != Availability()) {
             throw IOException("Update the server to 1.2.1 for availability settings.")
         }

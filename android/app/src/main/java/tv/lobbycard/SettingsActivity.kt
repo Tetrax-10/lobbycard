@@ -205,7 +205,7 @@ class SettingsActivity : Activity() {
     }
 
     @SuppressLint("GestureBackNavigation")
-    private inner class Menu(title: String)
+    private inner class Menu(title: String, version: String? = null)
         : android.app.Dialog(this@SettingsActivity) {
         var onBack: (() -> Unit)? = null
         private var backCallback: Any? = null
@@ -218,7 +218,11 @@ class SettingsActivity : Activity() {
             setPadding(dp(24), dp(18), dp(24), dp(24))
             clipChildren = true
             clipToPadding = true
-            put(label(title, 21), 38)
+            if (version == null) put(label(title, 21), 38)
+            else {
+                put(label("Version $version", 13, orange), 21)
+                put(label(title, 29).apply { setTypeface(inter, android.graphics.Typeface.BOLD) }, 44)
+            }
         }
         private val scroll = ScrollView(this@SettingsActivity).apply {
             isFillViewport = true
@@ -1965,7 +1969,6 @@ class SettingsActivity : Activity() {
         done.setOnClickListener { dialog.dismiss() }
 
         var checking = false
-        var lastResult: UpdateCheck? = null
         fun render(result: UpdateCheck) {
             val available = result.available && result.latest != null
             badge.text = when {
@@ -2003,7 +2006,6 @@ class SettingsActivity : Activity() {
             badge.background = roundedBox(Color.rgb(42, 42, 48), 14)
             UpdateChecker.refresh(applicationContext) { result ->
                 checking = false
-                lastResult = result
                 if (isDestroyed || !dialog.isShowing) return@refresh
                 updates.isEnabled = true
                 render(result)
@@ -2020,17 +2022,42 @@ class SettingsActivity : Activity() {
             }
         }
         updates.setOnClickListener { check(true) }
-        whatsNew.setOnClickListener {
-            val current = lastResult
-            toast(when {
-                current?.available == true && current.latest != null ->
-                    "Lobbycard v${current.latest} is available. Release notes are on GitHub."
-                current?.latest != null -> "You’re using the latest Lobbycard version."
-                else -> "Release notes are on GitHub. Scan the QR code with your phone."
-            })
-        }
+        whatsNew.setOnClickListener { whatsNewMenu() }
         dialog.open(done, 560)
         check(false)
+    }
+
+    /** Keep these notes with the installed build so they also work offline. */
+    private fun whatsNewMenu() {
+        val dialog = Menu("What’s new", BuildConfig.VERSION_NAME)
+        fun feature(icon: Int, title: String, description: String) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.TOP
+                setPadding(dp(12), dp(7), dp(14), dp(7))
+                background = roundedBox(Color.rgb(30, 29, 37), 12, Cinema.edge)
+            }
+            row.addView(label("", 14).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                compoundDrawableTintList = android.content.res.ColorStateList.valueOf(orange)
+            }, LinearLayout.LayoutParams(dp(34), dp(24)))
+            val text = CinemaColumn(this).apply {
+                addView(label(title, 16).apply { setTypeface(inter, android.graphics.Typeface.BOLD) })
+                addView(label(description, 13, muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+            }
+            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            dialog.panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        }
+        feature(R.drawable.countdown, "Count down to release day",
+            "Find cinema dates, digital releases and TV premieres by region.")
+        feature(R.drawable.mode, "Where to watch",
+            "Group service logos before or after ratings, one per service.")
+        feature(R.drawable.star, "Choose backup ratings",
+            "Set separate minimums for movies and TV. Pick which providers can fill missing spots in Customize look → Rating fallback.")
+        feature(R.drawable.wallpaper, "Clearer artwork and scores",
+            "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
+        val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
+        dialog.pin(done, 48, 12)
+        dialog.open(done, 588)
     }
 
     private fun aboutCreditsMenu() {
@@ -2250,11 +2277,16 @@ class SettingsActivity : Activity() {
 
     // API 33+ registers an OnBackInvokedCallback only while the job is active.
     private fun ratingControls(panel: CinemaColumn, hint: TextView, movie: Boolean,
-                               current: () -> Look, update: (Look) -> Unit) {
+                               current: () -> Look, backups: Boolean = false, update: (Look) -> Unit): View {
         val split = ChoiceRow(this, "Rotten Tomatoes", listOf(false, true), current().splitRt(movie)) {
             if (it) "Split" else "Combined"
         }
-        panel.put(split, 48, 2)
+        if (!backups) panel.put(split, 48, 2)
+        fun activeKeys() = if (backups) current().backups else current().ratings(movie)
+        fun allKeys() = if (backups) activeKeys() + (Look.BACKUP_KEYS - activeKeys().toSet()) else current().rows(movie)
+        fun changeOrder(order: List<String>) {
+            update(if (backups) current().copy(backups = order) else current().withRatings(movie, order))
+        }
         val logos = Look.RATING_KEYS.associateWith { key ->
             val asset = when (key) {
                 "rt" -> "rt1"
@@ -2268,31 +2300,31 @@ class SettingsActivity : Activity() {
                 setBounds(0, 0, (bitmap.width * factor).toInt(), (bitmap.height * factor).toInt())
             }
         }
-        // Reuse four focusable slots. Focus follows the provider as it moves.
-        val slots = List(4) { navigation().also { panel.put(it, 48, 2) } }
-        var keys = current().rows(movie)
+        // Reuse focusable slots. Focus follows the provider as it moves.
+        val slots = List(if (backups) 5 else 4) { navigation().also { panel.put(it, 48, 2) } }
+        var keys = allKeys()
         var first = 0
         fun describe(index: Int) {
             val key = keys[index]
             val tip = when {
-                key == "myanimelist" && key !in current().ratings(movie) ->
+                !backups && key == "myanimelist" && key !in activeKeys() ->
                     "OK  Auto includes anime in TMDB lists and shows available scores."
-                key in current().ratings(movie) -> "←  Move up     →  Move down     OK  Turn off"
+                key in activeKeys() -> "←  Move up     →  Move down     OK  Turn off"
                 else -> "OK  Turn on and add to the end"
             }
             hint.text = navHint("${index + 1} / ${keys.size}     $tip")
         }
         fun display(selected: String? = null) {
-            keys = current().rows(movie)
+            keys = allKeys()
             val index = if (selected == null) -1 else keys.indexOf(selected)
             first = if (index < 0) 0 else first.coerceIn(index - slots.lastIndex, index)
                 .coerceIn(0, keys.size - slots.size)
-            val order = current().ratings(movie)
+            val order = activeKeys()
             slots.forEachIndexed { slot, row ->
                 val key = keys[first + slot]
                 val name = Look.RATING_LABELS.getValue(key)
                 val active = key in order
-                val state = if (!active) "Off" else if (key == "myanimelist") "Auto" else "On"
+                val state = if (!active) "Off" else if (!backups && key == "myanimelist") "Auto" else "On"
                 row.text = if (state == "On") name else boxed(name, state)
                 row.alpha = if (active || row.isFocused) 1f else 0.52f
                 row.compoundDrawablePadding = dp(10)
@@ -2314,13 +2346,13 @@ class SettingsActivity : Activity() {
         }
         slots.forEachIndexed { slot, row ->
             row.setOnFocusChangeListener { _, focused ->
-                row.alpha = if (focused || keys[first + slot] in current().ratings(movie)) 1f else 0.52f
+                row.alpha = if (focused || keys[first + slot] in activeKeys()) 1f else 0.52f
                 if (focused) describe(first + slot)
             }
             row.setOnClickListener {
                 val key = keys[first + slot]
-                val order = current().ratings(movie)
-                update(current().rank(movie, key, if (key in order) 0 else order.size + 1))
+                val order = activeKeys()
+                changeOrder(if (key in order) order - key else order + key)
                 display(key)
             }
             row.setOnKeyListener { _, code, event ->
@@ -2334,9 +2366,10 @@ class SettingsActivity : Activity() {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                             val key = keys[index]
-                            val moved = current().move(movie, key, if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
-                            if (moved != current()) {
-                                update(moved)
+                            val next = index + if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                            val order = activeKeys()
+                            if (index in order.indices && next in order.indices) {
+                                changeOrder(order.toMutableList().apply { add(next, removeAt(index)) })
                                 display(key)
                             }
                         }
@@ -2347,11 +2380,87 @@ class SettingsActivity : Activity() {
             }
         }
         display()
+        return slots.first()
+    }
+
+    private fun regionMenu(selected: String, choose: (String) -> Unit) {
+        val menu = Menu("Country or region")
+        val search = EditText(this).apply {
+            typeface = inter
+            textSize = 15f
+            setTextColor(white)
+            setHintTextColor(muted)
+            setHint(R.string.region_search)
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            Cinema.field(this)
+        }
+        menu.pinTop(search, 46, 6)
+        val hint = label("", 13, muted)
+        menu.pin(hint, 34, 6)
+        // Keep the search field accessible while scrolling through all ISO regions.
+        val slots = List(menuRowCapacity(178, 48).coerceAtMost(6)) {
+            navigation().also { menu.panel.put(it, 46, 2) }
+        }
+        var codes = Availability.regionsMatching("")
+        var first = 0
+        fun display() {
+            slots.forEachIndexed { slot, row ->
+                val code = codes.getOrNull(first + slot)
+                row.visibility = if (code == null) View.INVISIBLE else View.VISIBLE
+                if (code != null) {
+                    val name = Availability(region = code).regionLabel
+                    row.text = if (code == selected) boxed(name, "Selected") else name
+                }
+            }
+            hint.text = if (codes.isEmpty()) getString(R.string.region_no_results)
+                else navHint("←  Search      ↑ ↓  Browse      OK  Select")
+        }
+        slots.forEachIndexed { slot, row ->
+            row.setOnClickListener {
+                val code = codes[first + slot]
+                menu.dismiss()
+                choose(code)
+            }
+            row.setOnKeyListener { _, key, event ->
+                when {
+                    key == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) search.requestFocus()
+                    }
+                    key == KeyEvent.KEYCODE_DPAD_UP && slot == 0 && first > 0 -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) { first--; display() }
+                    }
+                    key == KeyEvent.KEYCODE_DPAD_DOWN && slot == slots.lastIndex && first + slots.size < codes.size -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) { first++; display() }
+                    }
+                    else -> return@setOnKeyListener false
+                }
+                true
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                codes = Availability.regionsMatching(s?.toString().orEmpty())
+                first = 0
+                display()
+            }
+        })
+        search.setOnEditorActionListener { _, _, _ ->
+            if (codes.isNotEmpty()) slots.first().requestFocus()
+            false
+        }
+        val index = codes.indexOf(selected).coerceAtLeast(0)
+        first = (index - slots.size / 2).coerceIn(0, codes.size - slots.size)
+        display()
+        menu.open(slots[index - first], 510)
     }
 
     private enum class LookPage(val title: String) {
         BACKDROP("Backdrop"), BOXES("Rating boxes"), MOVIES("Movie ratings"), TV("TV ratings"),
-        RELEASE("Availability"), STREAMING("Where to watch")
+        FALLBACK("Rating fallback"), RELEASE("Availability"), STREAMING("Where to watch")
     }
 
     private fun lookMenu(theme: Theme, card: CachedCard?, onSave: () -> Unit) {
@@ -2399,12 +2508,14 @@ class SettingsActivity : Activity() {
         fun help(view: View, text: String) {
             view.setOnFocusChangeListener { _, focused -> if (focused) hint.text = navHint(text) }
         }
+        var fallbackMovie = true
         fun refreshPreview() {
             val movie = when (category.choice) {
                 LookPage.BACKDROP -> null
                 LookPage.BOXES -> draft.movieRatings.isNotEmpty()
                 LookPage.MOVIES -> true
                 LookPage.TV -> false
+                LookPage.FALLBACK -> return preview.update(draft, fallbackMovie, LookPreview.Example.FALLBACK)
                 LookPage.RELEASE -> return preview.update(draft, null, LookPreview.Example.RELEASE)
                 LookPage.STREAMING -> return preview.update(draft, null, LookPreview.Example.STREAMING)
             }
@@ -2452,6 +2563,55 @@ class SettingsActivity : Activity() {
                     refreshPreview()
                 }
                 showSize()
+            } else if (section == LookPage.FALLBACK) {
+                val toggle = ChoiceRow(this, "Use backups", listOf(false, true), draft.ratingFallback) {
+                    if (it) "On" else "Off"
+                }
+                controls.put(toggle, 48, 2)
+                help(toggle, "OK  Fill missing spots with available scores, including providers switched off in Ratings.")
+                toggle.changed = {
+                    draft = draft.copy(ratingFallback = toggle.choice)
+                    refreshPreview()
+                }
+                fun minimum(movie: Boolean) {
+                    val row = ChoiceRow(this, if (movie) "Movie minimum" else "TV minimum", (0..10).toList(),
+                        if (movie) draft.movieMinimum else draft.tvMinimum, continuous = true) {
+                        if (it == 0) "Off" else it.toString()
+                    }
+                    controls.put(row, 48, 2)
+                    row.setOnFocusChangeListener { _, focused ->
+                        if (focused) {
+                            fallbackMovie = movie
+                            hint.text = navHint("← →  Set a target. Off keeps only selected ratings. Extra scores are never removed.")
+                            refreshPreview()
+                        }
+                    }
+                    row.changed = {
+                        draft = if (movie) draft.copy(movieMinimum = row.choice) else draft.copy(tvMinimum = row.choice)
+                        refreshPreview()
+                    }
+                }
+                minimum(true)
+                minimum(false)
+                val order = navigation().apply {
+                    text = getString(R.string.backup_providers)
+                    icons(R.drawable.star, R.drawable.arrow_right)
+                    setOnClickListener {
+                        val menu = Menu(getString(R.string.backup_providers))
+                        val tip = label("", 13, muted)
+                        menu.pinTop(label("Movies and TV use available backups in this order.", 13, muted), 30)
+                        val initial = ratingControls(menu.panel, tip, false, { draft }, backups = true) {
+                            draft = it
+                            refreshPreview()
+                        }
+                        menu.pin(tip, 34, 4)
+                        menu.pin(button("Done").apply { setOnClickListener { menu.dismiss() } }, 48, 4)
+                        menu.open(initial, 520)
+                    }
+                }
+                controls.put(order, 48, 2)
+                help(order, "OK  Choose and reorder backup providers. Turn a backup off to exclude it.")
+                controls.put(label("Only available scores can fill gaps.", 13, muted), 48, 2)
             } else if (section == LookPage.RELEASE || section == LookPage.STREAMING) {
                 fun <T> option(title: String, values: List<T>, current: T, tip: String,
                                format: (T) -> String, change: Availability.(T) -> Availability) {
@@ -2471,19 +2631,32 @@ class SettingsActivity : Activity() {
                     option("Show", AvailabilityMode.entries, a.mode,
                         "Auto replaces ratings for upcoming titles or when selected ratings are missing.",
                         { it.title }) { copy(mode = it) }
-                    option("Region", listOf("") + Availability.countries, a.region,
-                        "Hold ← → to choose a country. Auto uses the TV region, or US if unavailable.",
-                        { it.ifEmpty { "Auto · ${Availability().country}" } }) { copy(region = it) }
+                    val region = navigation().apply {
+                        setSingleLine()
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        icons(0, R.drawable.arrow_right)
+                    }
+                    region.text = getString(R.string.region_value, a.regionLabel)
+                    help(region, "OK  Choose a country for dates and services. Auto uses the TV region, or United States.")
+                    region.setOnClickListener {
+                        regionMenu(draft.availability.region) { code ->
+                            draft = draft.copy(availability = draft.availability.copy(region = code))
+                            region.text = getString(R.string.region_value, draft.availability.regionLabel)
+                            refreshPreview()
+                        }
+                    }
+                    controls.put(region, 48, 2)
                     toggle("Release date", a.dates, "Show the release, premiere or digital date.") { copy(dates = it) }
                     toggle("Countdown", a.countdown, "Show days left, Tomorrow or Today.") { copy(countdown = it) }
                     toggle("In theaters", a.cinemas, "Show Coming soon and Now showing for movies.") { copy(cinemas = it) }
                 } else {
-                    toggle("Streaming", a.streaming, "Subscription services in your region · JustWatch.") { copy(streaming = it) }
-                    toggle("Rent & buy", a.purchases, "Include rentals and purchases · JustWatch.") { copy(purchases = it) }
-                    toggle("Service names", a.names, "Hide names when a service logo is available.") { copy(names = it) }
-                    option("Max services", (1..5).toList(), a.limit, "Streaming first, then rental and purchase.",
+                    toggle("Streaming", a.streaming, "Show subscription, free and ad-supported services in your region · JustWatch.") { copy(streaming = it) }
+                    toggle("Rent & buy", a.purchases, "Include rental and purchase logos in the same box as streaming services.") { copy(purchases = it) }
+                    option("Max services", (1..5).toList(), a.limit, "Streaming first, then rentals and purchases. Each logo appears once.",
                         { it.toString() }) { copy(limit = it) }
-                    controls.put(label("Availability by JustWatch via TMDB.", 13, muted), 48, 2)
+                    option("Position", listOf(false, true), a.servicesFirst, "Place the service box before or after the ratings.",
+                        { if (it) "Before ratings" else "After ratings" }) { copy(servicesFirst = it) }
+                    toggle("Divider", a.divider, "Separate the service box from the other badges with a faint line.") { copy(divider = it) }
                 }
             } else {
                 ratingControls(controls, hint, section == LookPage.MOVIES, { draft }) {

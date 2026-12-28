@@ -34,8 +34,25 @@ internal class LookPreview(
                 Badge("rogerebert", "Roger Ebert", "3.5"), Badge("myanimelist", "MyAnimeList", "8.7"),
                 Badge("score", Look.RATING_LABELS.getValue("score"), "8.2"))), scenery)
 
-    enum class Example { RELEASE, STREAMING }
+    enum class Example { RELEASE, STREAMING, FALLBACK }
     private var example: Example? = null
+    private val serviceLogos by lazy {
+        listOf("apple", "plex", "prime", "disney", "netflix").associate { name ->
+            "/$name.png" to context.assets.open("services/$name.png").use { it.readBytes() }
+        }
+    }
+
+    private fun fallbackSample(movie: Boolean, look: Look): Renderer.Preview {
+        val sample = sample(movie)
+        val selected = look.ratings(movie)
+        val rows = sample.film.badges.filter {
+            val key = ratingKey(it.icon)
+            key !in selected || key == selected.firstOrNull()
+        }.map {
+            if (ratingKey(it.icon) == "rt") Badge("rt1", "RT Critics", "82%", "rt-certified") else it
+        }
+        return Renderer.Preview(sample.film.copy(badges = rows), sample.art)
+    }
 
     private fun availabilitySample(kind: Example, look: Look): Renderer.Preview {
         val options = look.availability
@@ -48,15 +65,18 @@ internal class LookPreview(
             data.put("release_dates", org.json.JSONObject("""{"results":[{"iso_3166_1":"${options.country}",
                 "release_dates":[{"type":3,"release_date":"$date"}]}]}"""))
         } else {
-            data.put("release_date", today.minusDays(14).toString())
+            data.put("release_date", today.minusYears(1).toString())
             data.put("watch/providers", org.json.JSONObject("""{"results":{"${options.country}":{
-                "flatrate":[{"provider_id":1,"provider_name":"Vista","logo_path":"sample"},
-                    {"provider_id":2,"provider_name":"Cinema+","logo_path":"sample"}],
-                "rent":[{"provider_id":3,"provider_name":"Studio","logo_path":"sample"}],
-                "buy":[{"provider_id":4,"provider_name":"Orbit","logo_path":"sample"}]}}}"""))
+                "flatrate":[{"provider_id":350,"logo_path":"/apple.png"},{"provider_id":538,"logo_path":"/plex.png"},
+                    {"provider_id":9,"logo_path":"/prime.png"},{"provider_id":337,"logo_path":"/disney.png"},
+                    {"provider_id":8,"logo_path":"/netflix.png"}],
+                "rent":[{"provider_id":538,"logo_path":"/plex.png"}],
+                "buy":[{"provider_id":2,"logo_path":"/apple.png"}]}}}"""))
         }
-        val rows = options.badges(true, data, false, today) { kind == Example.STREAMING }
-        return Renderer.Preview(sample.film.copy(badges = rows.ifEmpty { sample.film.badges }), sample.art)
+        val ratings = if (options.mode == AvailabilityMode.MISSING) emptyList() else sample.film.badges
+        val rows = options.badges(true, data, look.orderBadges(true, ratings).isNotEmpty(), today) { false }
+        val logos = if (kind == Example.STREAMING) serviceLogos else emptyMap()
+        return Renderer.Preview(sample.film.copy(badges = rows.withRatings(ratings), providerLogos = logos), sample.art)
     }
 
     private var current: Renderer.Preview? = null
@@ -92,8 +112,9 @@ internal class LookPreview(
         val kind = example
         val title = current.takeIf { movie == null }
         val description = when {
-            kind == Example.RELEASE -> "Upcoming movie · ${settings.availability.country} · Sample"
-            kind == Example.STREAMING -> "In theaters & streaming · ${settings.availability.country} · Sample"
+            kind == Example.FALLBACK -> "Sample ${if (movie == true) "movie" else "TV show"} · Missing ratings"
+            kind == Example.RELEASE -> "Upcoming movie · ${settings.availability.countryName} · Sample"
+            kind == Example.STREAMING -> "Sample · ${settings.availability.countryName} · JustWatch via TMDB"
             movie != null -> if (movie) "Sample movie ratings" else "Sample TV ratings"
             title != null -> title.film.title
             loading -> "Sample · Loading selected title…"
@@ -102,7 +123,11 @@ internal class LookPreview(
         Wallpapers.previews.execute {
             if (closed || version != revision) return@execute
             val bitmap = runCatching {
-                val input = if (kind != null) availabilitySample(kind, settings) else title ?: sample(movie ?: true)
+                val input = when (kind) {
+                    Example.FALLBACK -> fallbackSample(movie == true, settings)
+                    null -> title ?: sample(movie ?: true)
+                    else -> availabilitySample(kind, settings)
+                }
                 renderer.preview(input, theme, settings)
             }
                 .onFailure { Log.w("Lobbycard", "Look preview failed: ${it.javaClass.simpleName}") }.getOrNull()

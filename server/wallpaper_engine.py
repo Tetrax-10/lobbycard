@@ -11,7 +11,7 @@ from io import BytesIO
 import numpy as np
 import requests
 from dotenv import load_dotenv
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 import availability
 import look as looks
@@ -300,17 +300,22 @@ def get_director(tmdb_id, is_movie):
 # ─────────────────────────────────────────────
 #  MDBLIST
 # ─────────────────────────────────────────────
+RATINGS_VERSION = 3
+RT_SOURCES = ("tomatoes", "tomatoesaudience", "popcorn")
+
+
 def parse_mdblist_ratings(data):
     result = {}
     for rating in data.get("ratings") or []:
         src = str(rating.get("source")).lower()
         try:
             val = float(rating.get("value"))
-            if not 0 < val <= 100 or (src != "rogerebert" and int(rating.get("votes") or 0) <= 0):
+            valid = 0 <= val <= 100 if src in RT_SOURCES else 0 < val <= 100
+            if not valid or (src != "rogerebert" and int(rating.get("votes") or 0) <= 0):
                 continue
         except (TypeError, ValueError):
             continue
-        if src in ("tomatoes", "tomatoesaudience", "popcorn"):
+        if src in RT_SOURCES:
             key = "rt_critics" if src == "tomatoes" else "rt_audience"
             result[key] = f"{int(val)}%"
             if src == "tomatoes" and rating.get("fresh") == 1:
@@ -348,7 +353,7 @@ def verified_hot_movies():
 
 
 def batch_ratings(memory):
-    """Refresh pre-award cache entries once. Share one award list across the batch."""
+    """Refresh older rating formats once. Share one award list across the batch."""
     verified = None
 
     def lookup(imdb_id, tmdb_id, is_movie):
@@ -357,7 +362,7 @@ def batch_ratings(memory):
             return {}
         entry = memory.get(imdb_id, {})
         ratings = dict(entry.get("ratings") or {})
-        if not ratings or entry.get("ratings_version") != 2:
+        if not ratings or entry.get("ratings_version") != RATINGS_VERSION:
             ratings = get_mdblist_ratings(imdb_id, is_movie)
         ratings.pop("rt_verified", None)
         if is_movie and int((ratings.get("rt_audience") or "0").rstrip("%")) >= 80:
@@ -413,6 +418,16 @@ def resize_to_fill(image, w, h):
     left = (new_w - w) // 2
     top = (new_h - h) // 2
     return image.crop((left, top, left + w, top + h))
+
+
+def black_wordmark(image):
+    """Protect colored artwork even if most of the lettering is dark."""
+    pixels = np.array(image)
+    rgb = pixels[pixels[:, :, 3] > 30, :3]
+    if not len(rgb):
+        return False
+    brightest = rgb.max(axis=1)
+    return ((brightest <= 65) & (brightest - rgb.min(axis=1) <= 12)).mean() >= 0.99
 
 
 def resize_logo(image, max_w, max_h):
@@ -653,10 +668,7 @@ def _provider_logo(path):
     return None
 
 
-def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size):
-    f_score = font("medium", round(60 * scale))
-    icon_img = _load_icon(logo) if isinstance(logo, str) else logo
-    tx = round((115 if compact else 165) * scale)
+def _frosted_box(canvas, x, y, width, scale):
     badge_w = round(width * scale)
     height = round(BADGE_H * scale)
     # Extend the sample past the glass edge so the blur includes nearby artwork.
@@ -670,6 +682,31 @@ def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, 
     ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=round(BADGE_R * scale), fill=255)
     glass = ImageDraw.Draw(badge_layer, "RGBA")
     glass.rectangle(bounds, fill=(255, 255, 255, 38))
+    return badge_layer, mask
+
+
+def _service_box(canvas, x, y, logos, width, scale):
+    layer, mask = _frosted_box(canvas, x, y, width, scale)
+    side = round(104 * scale)
+    tile_mask = Image.new("L", (side * 4, side * 4))
+    ImageDraw.Draw(tile_mask).rounded_rectangle((0, 0, side*4-1, side*4-1), radius=round(76 * scale), fill=255)
+    tile_mask = tile_mask.resize((side, side), Image.LANCZOS)
+    for index, logo in enumerate(logos):
+        tile = ImageOps.fit(logo, (side, side), method=Image.LANCZOS)
+        corner = (round((27 + index * 124) * scale), (layer.height - side) // 2)
+        alpha = Image.new("L", tile.size)
+        alpha.paste(tile.getchannel("A"), (0, 0), tile_mask)
+        layer.paste(tile, corner, alpha)
+    canvas.paste(layer, (x, y), mask)
+    return x + layer.width
+
+
+def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size):
+    f_score = font("medium", round(60 * scale))
+    icon_img = _load_icon(logo) if isinstance(logo, str) else logo
+    tx = round((115 if compact else 165) * scale)
+    badge_layer, mask = _frosted_box(canvas, x, y, width, scale)
+    badge_w, height = badge_layer.size
     bd = ImageDraw.Draw(badge_layer)
     if icon_img:
         max_side = (68 if compact else 81) * scale
@@ -685,13 +722,13 @@ def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, 
             ),
             sized,
         )
-    offset = (name_size - (36 if compact else 42)) / 2
-    ty_score = round((24 - offset if label else 42.5) * scale)
+    offset = (name_size - 42) * 0.375
+    ty_score = round((19 - offset if label else 42.5) * scale)
     bd.text((tx, ty_score), value, font=f_score, fill=(255, 255, 255, 255))
     if label:
         f_label = font("light", round(name_size * scale))
         # Pillow positions text from the ascender, so smaller names need a lower origin.
-        ty_label = round((83 - offset) * scale)
+        ty_label = round((88 + offset - (name_size - 42)) * scale)
         bd.text((tx, ty_label), label, font=f_label, fill=(200, 200, 200, 255))
     canvas.paste(badge_layer, (x, y), mask)
     return x + badge_w
@@ -726,28 +763,32 @@ def _rating_values(ratings, tmdb_rating):
         values["tmdb"] = f"{float(values['tmdb']) / 10:.1f}"
     critics, audience = values.get("rt_critics"), values.get("rt_audience")
     if critics or audience:
-        values["rt"] = f"{critics or 'N/A'} - {audience or 'N/A'}"
+        values["rt"] = " - ".join(filter(None, (critics, audience)))
     return values
 
 
 def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
-                 rating_labels=True, rating_label_size=100, release_rows=None):
+                 rating_labels=True, rating_label_size=100, release_rows=None, services_first=False,
+                 divider=True):
+    logos = [row[3] for row in release_rows or [] if row[0] == "provider" and row[3] is not None]
+    rows = [row for row in release_rows or [] if row[0] != "provider"]
     values = _rating_values(ratings, tmdb_rating)
     critics, audience = values.get("rt_critics"), values.get("rt_audience")
-    visible = [key for key in order if values.get(key)]
-    if not visible and not release_rows:
+    visible = [] if rows else [key for key in order if values.get(key)]
+    if not visible and not rows and not logos:
         return x, 0
-    compact = len(release_rows or visible) > 6
+    compact = len(rows or visible) > 6
     gap = 16 if compact else BADGE_GAP
     draw = ImageDraw.Draw(canvas)
     score_font = font("medium", 60)
     name_size = int((36 if compact else 42) * rating_label_size / 100 + 0.5)
-    label_font = font("light", name_size) if rating_labels or release_rows else None
-    rows = list(release_rows or [])
-    for key in ([] if release_rows else visible):
+    label_font = font("light", name_size) if rating_labels or rows else None
+    for key in visible:
         label = ("IMDB" if key == "imdb" else looks.RATING_LABELS[key]) if rating_labels else ""
         logo = key
         if key in ("rt", "rt_critics", "rt_audience"):
+            if key == "rt" and rating_labels and not (critics and audience):
+                label = looks.RATING_LABELS["rt_critics" if critics else "rt_audience"]
             logo = rt_logo(None if key == "rt_audience" else critics, None if key == "rt_critics" else audience,
                            values.get("rt_certified"), values.get("rt_verified"))
         rows.append((key, values[key], label, logo))
@@ -756,12 +797,26 @@ def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
         name_width = draw.textlength(label, font=label_font) if label else 0
         text_w = max(draw.textlength(value, font=score_font), name_width)
         badges.append((key, value, label, logo, int(text_w) + (139 if compact else 209)))
-    natural_width = sum(row[-1] for row in badges) + gap * (len(badges) - 1)
+    service_width = 54 + 104 * len(logos) + 20 * (len(logos) - 1) if logos else 0
+    between = (80 if divider else gap) if badges and logos else 0
+    natural_width = sum(row[-1] for row in badges) + gap * max(0, len(badges) - 1) + service_width + between
     scale = min(rating_size / 100, (canvas.width - 2 * x) / natural_width)
+
+    def separate(start):
+        if between and divider:
+            stroke = max(1, round(3 * scale))
+            line = Image.new("L", (stroke, round(101 * scale)), 85)
+            canvas.paste("white", (start + round((between * scale - stroke) / 2), y + round(28 * scale)), line)
+        return start + round(between * scale)
+
+    if logos and services_first:
+        x = separate(_service_box(canvas, x, y, logos, service_width, scale))
     for i, badge in enumerate(badges):
         if i:
             x += round(gap * scale)
         x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size)
+    if logos and not services_first:
+        x = _service_box(canvas, separate(x), y, logos, service_width, scale)
     return x, round(BADGE_H * scale)
 
 
@@ -841,21 +896,9 @@ def render_on_canvas(
                     img_arr[bg_mask, 3] = 0   # make background transparent
                     logo_img = Image.fromarray(img_arr, mode="RGBA")
                     print(f"[Logo] Removed background color ({bg_r},{bg_g},{bg_b}) for {title}")
-                # Brightness check — force white if dark logo
-                r_ch, g_ch, b_ch, a_ch = logo_img.split()
-                alpha_mask = np.array(a_ch) > 30   # only look at visible pixels
-                r_arr = np.array(r_ch)[alpha_mask]
-                g_arr = np.array(g_ch)[alpha_mask]
-                b_arr = np.array(b_ch)[alpha_mask]
-                if len(r_arr) > 0:
-                    avg_brightness = (r_arr.mean() * 0.299 +
-                                      g_arr.mean() * 0.587 +
-                                      b_arr.mean() * 0.114)
-                else:
-                    avg_brightness = 255  # no visible pixels — don't touch it
-                if avg_brightness < 80:
+                if black_wordmark(logo_img):
                     white = Image.new("RGBA", logo_img.size, (255, 255, 255, 0))
-                    white.putalpha(a_ch)
+                    white.putalpha(logo_img.split()[3])
                     logo_img = white
                     print(f"[Logo] Dark logo forced white for {title}")
                 max_allowed_h = LOGO_BOTTOM - MAX_LOGO_TOP_GAP
@@ -923,9 +966,10 @@ def render_on_canvas(
     # ── RATING BADGES ────────────────────────────────────────────────
     BADGE_Y = BADGE_BOTTOM - BADGE_H
     style = looks.normalized(look)
-    _, height = draw_ratings(canvas, LEFT, BADGE_Y, ratings, tmdb_rating,
-                             style["ratings"]["movie" if is_movie else "tv"], style["ratingSize"],
-                             style["ratingLabels"], style["ratingLabelSize"], release_rows)
+    order = looks.visible_ratings(style["ratings"], is_movie, _rating_values(ratings, tmdb_rating))
+    _, height = draw_ratings(canvas, LEFT, BADGE_Y, ratings, tmdb_rating, order, style["ratingSize"],
+                             style["ratingLabels"], style["ratingLabelSize"], release_rows,
+                             style["availability"]["servicesFirst"], style["availability"]["divider"])
     TAG_BOTTOM += height - BADGE_H if height else -(BADGE_H + 41)
     # ── TAGLINE ──────────────────────────────────────────────────────
     max_tag_w = int(CANVAS_W * 0.45)
@@ -1075,10 +1119,9 @@ def process_item(
 
     release_rows = []
     for key, value, label, path in availability_rows or []:
-        icon = _provider_logo(path) if key == "provider" else None
-        if icon and not look["availability"]["names"]:
-            value, _, label = label.partition(" · ")
-        release_rows.append((key, value, label, icon or _release_icon(key)))
+        icon = _provider_logo(path) if key == "provider" else _release_icon(key)
+        if icon is not None:
+            release_rows.append((key, value, label, icon))
     common_args = dict(
         output_name=output_name,
         release_rows=release_rows,
@@ -1853,17 +1896,20 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 continue
             ratings = ratings_for(imdb_id, tmdb_id, is_movie)
 
-            rating_count = sum(1 for k in ["imdb","letterboxd","rt_critics","tmdb","trakt"] if ratings.get(k))
             values = _rating_values(ratings, details["tmdb_rating"])
-            rated = any(values.get(key) for key in active_look["ratings"]["movie" if is_movie else "tv"])
-            rows = availability.badges(options, is_movie, details, rated, today, lambda: now_playing(tmdb_id))
+            visible = looks.visible_ratings(active_look["ratings"], is_movie, values)
+            rows = availability.badges(options, is_movie, details, bool(visible), today, lambda: now_playing(tmdb_id))
+            # The feed's two-score threshold must also count backup and audience-only scores.
+            rating_count = sum(bool(values.get(k)) for k in ("imdb", "letterboxd", "rt", "tmdb", "trakt"))
+            if active_look["ratings"]["fallback"]:
+                rating_count = max(rating_count, len(visible))
             if titles is None and not rows and (is_unreleased(details["release_date"]) or not imdb_id or rating_count < 2):
                 print(f"[Skip] Not enough ratings ({rating_count}/2): {title}")
                 continue
 
             cache_key         = imdb_id or index.get((tmdb_id, is_movie)) or f"tmdb_{media_type}_{tmdb_id}"
             badges_hash = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16] if rows else ""
-            r_hash = "badges4|" + badges_hash + "|" + ratings_hash(ratings) + ("|" + style_hash if style_hash else "")
+            r_hash = "badges7|" + badges_hash + "|" + ratings_hash(values) + ("|" + style_hash if style_hash else "")
             cached            = memory.get(cache_key, {})
             hashes = dict(cached.get("theme_hashes", {}))
             if "theme_hashes" not in cached:
@@ -1920,7 +1966,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 "ratings_hash":   r_hash,
                 "theme_hashes":   {**hashes, **dict.fromkeys(saved_files, r_hash)},
                 "ratings":        ratings,
-                "ratings_version": 2,
+                "ratings_version": RATINGS_VERSION,
                 "availability_day": today.isoformat() if rows else "",
                 # fields app.py needs
                 "year":           details["year"],

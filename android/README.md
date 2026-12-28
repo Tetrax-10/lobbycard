@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.2.0** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.2.1** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed [lobbycard-1.2.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.0/lobbycard-1.2.0.apk)
+Download the signed universal [lobbycard-1.2.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.1/lobbycard-1.2.1.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.2.0.apk
+adb install -r lobbycard-1.2.1.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.2.0 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.2.1 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -82,6 +82,12 @@ The signed APK is written to `app/build/outputs/apk/release/app-release.apk`.
 The same properties may be supplied as Gradle properties or environment
 variables. Without them, Gradle produces an unsigned release APK.
 
+For GitHub releases, run `bash distribution-apks.sh release` (or `beta` for
+Lobbycard Test). Upload the five APKs from `app/build/distribution/<version>/`.
+The universal APK must keep the name `lobbycard-<version>.apk` for TV updates.
+The other files have `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64` suffixes.
+They can be identical when the app has no native libraries.
+
 Open **Lobbycard** on the TV. If using Projectivy Launcher, enable Projectivy
 Premium and select Lobbycard under the launcher wallpaper provider settings.
 
@@ -119,6 +125,26 @@ Generate. Back cancels changes in the panel. The TV needs internet access to fet
 lists from the selected service, artwork and ratings. It renders directly at the
 chosen resolution. COLOR includes fine grain in the blurred background, with softer
 monochrome grain in 1080p; DARK keeps a black background.
+
+Under **Customize look → Availability**, press OK on **Region** and select
+a country, or press Left to search by name or country code. Auto uses the TV
+region and falls back to the United States. Dates and countdowns refresh
+on the next Projectivy wallpaper request after midnight.
+
+Under **Customize look → Where to watch**, choose up to five service logos
+in a single frosted box. **Position** puts the box before or after the ratings.
+**Divider** adds a subtle line when both groups are present. **Streaming**
+includes subscription, free and ad-supported services. **Rent & buy** adds
+purchase and rental services to the same box, without separate labels.
+The preview uses sample logos. Generated wallpapers use JustWatch availability
+via TMDB for the country selected under **Availability**. Auto keeps scores
+alongside services for released titles. Plans and channel variants share one
+spot per service. Lobbycard prefers the main listing when it's available.
+
+**Rating fallback** is optional. Turn on **Use backups** and choose separate
+movie and TV minimums (initially three). Press OK to enable a backup and
+Left/Right to reorder it. If there aren't enough scores, only available ones
+appear. Save the look and regenerate to apply your changes.
 
 **Batch size:** Choose 1–100 titles (default 40). Press OK for presets or
 Left/Right for single steps. Generate renders one title at a time, skipping

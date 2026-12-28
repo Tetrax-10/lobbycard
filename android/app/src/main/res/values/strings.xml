@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Lobbycard</string>
+    <string name="backup_providers">Backup providers</string>
+    <string name="region_search">Search by country name or code</string>
+    <string name="region_no_results">No matching regions. Try another name or code.</string>
+    <string name="region_value">Region   ·   %1$s</string>
     <string name="plugin_uuid" translatable="false">32522bf3-3117-4368-a16b-16cbfc96f896</string>
 </resources>
