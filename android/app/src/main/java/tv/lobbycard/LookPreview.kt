@@ -10,7 +10,6 @@ import android.widget.TextView
 /** One editor session. Only the original art is fetched; slider changes stay on the TV. */
 internal class LookPreview(
     private val activity: Activity, private val image: ImageView, private val caption: TextView,
-    private val theme: Theme,
 ) {
     private val context = activity.applicationContext
     private val renderer by lazy { Renderer(context) }
@@ -82,6 +81,7 @@ internal class LookPreview(
     private var current: Renderer.Preview? = null
     private var loading = false
     private var draft = Look.DEFAULT
+    private var draftTheme = Theme.COLOR
     private var ratingsMovie: Boolean? = null
     @Volatile private var revision = 0
     @Volatile private var closed = false
@@ -100,7 +100,7 @@ internal class LookPreview(
                 if (closed || activity.isDestroyed) return@runOnUiThread
                 current = input
                 loading = false
-                if (ratingsMovie == null && example == null) update(draft, null)
+                if (ratingsMovie == null && example == null) update(draft, draftTheme, null)
             }
         }
     }
@@ -108,6 +108,7 @@ internal class LookPreview(
     private val draw = Runnable {
         val version = revision
         val settings = draft
+        val theme = draftTheme
         val movie = ratingsMovie
         val kind = example
         val title = current.takeIf { movie == null }
@@ -144,9 +145,10 @@ internal class LookPreview(
         }
     }
 
-    fun update(look: Look, movie: Boolean?, sample: Example? = null) {
+    fun update(look: Look, theme: Theme, movie: Boolean?, sample: Example? = null) {
         example = sample
         draft = look
+        draftTheme = theme
         ratingsMovie = movie
         revision++
         image.removeCallbacks(draw)

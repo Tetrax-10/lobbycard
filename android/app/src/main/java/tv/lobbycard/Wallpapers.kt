@@ -371,7 +371,7 @@ object Wallpapers {
             if (datesDue) putLong("dateAttempt", now)
         }.apply()
         val mode = Mode.valueOf(p.getString("mode", Mode.SERVER.name)!!)
-        val theme = Theme.valueOf(p.getString("theme", "COLOR")!!)
+        val theme = Look.theme(p.all, useRendered = datesDue || (mode == Mode.SERVER && !autoDue))
         LetterboxdLists.migrate(c)
         val source = Source.valueOf(prefs(c).getString("source", Source.TRENDING.name)!!)
         val size = Resolution.valueOf(p.getString("resolution", Resolution.UHD.name)!!)

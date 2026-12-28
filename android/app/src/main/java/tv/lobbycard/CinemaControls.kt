@@ -140,7 +140,7 @@ internal object Cinema {
         setTextColor(ColorStateList(arrayOf(pressed, focused, idle), intArrayOf(charcoal, charcoal, white)))
     }
 
-    /** The main action on the settings screen: warm and prominent when idle, orange when focused. */
+    /** Primary actions stay warm and prominent when idle, orange when focused. */
     fun primary(view: Button) = with(view) {
         elevation = 0f
         stateListAnimator = null
@@ -203,6 +203,7 @@ private fun blend(from: Int, to: Int, t: Float): Int {
 internal class ChoiceRow<T>(
     context: Context, title: String, private val options: List<T>, current: T,
     private val continuous: Boolean = false, insetDp: Int = 0,
+    private val sectionSelector: Boolean = false,
     private val format: (T) -> String
 ) : Button(context) {
     private val density = resources.displayMetrics.density
@@ -248,7 +249,7 @@ internal class ChoiceRow<T>(
         typeface = context.bundledFont(R.font.inter_medium)
         textSize = 15f
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        Cinema.button(this, true)
+        if (sectionSelector) Cinema.primary(this) else Cinema.button(this, true)
         if (insetDp > 0) {
             val px = (insetDp * density).toInt()
             background = android.graphics.drawable.InsetDrawable(background, 0, px, 0, px)
@@ -275,6 +276,30 @@ internal class ChoiceRow<T>(
             "$description, ${index + 1} of ${options.size}. Left or right to change."
     }
 
+    /** A section selector controls the whole panel, so show both navigation and position. */
+    private fun drawSection(canvas: Canvas, label: String, focused: Boolean) {
+        val mid = height / 2f
+        val center = width / 2f
+        val arrow = 62f * density
+        ink.textSize = textSize * .82f
+        ink.color = if (focused) Cinema.charcoal else Cinema.warmIndicator
+        canvas.drawText("${index + 1} / ${options.size}", (width - paddingRight).toFloat(),
+            mid - (ink.ascent() + ink.descent()) / 2, ink)
+        ink.strokeWidth = 2f * density
+        ink.strokeCap = Paint.Cap.ROUND
+        for (side in listOf(-1, 1)) {
+            val x = center + side * (center - arrow)
+            val inner = x - side * 4f * density
+            canvas.drawLine(x, mid, inner, mid - 4f * density, ink)
+            canvas.drawLine(x, mid, inner, mid + 4f * density, ink)
+        }
+        ink.color = currentTextColor
+        ink.textSize = textSize * 1.1f
+        val available = width - 2 * (arrow + 12f * density)
+        ink.textSize *= (available / ink.measureText(label)).coerceIn(.7f, 1f)
+        canvas.drawText(label, center + ink.measureText(label) / 2, mid - (ink.ascent() + ink.descent()) / 2, ink)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val end = (width - paddingRight).toFloat()
@@ -285,6 +310,7 @@ internal class ChoiceRow<T>(
         ink.alpha = 255
         ink.color = if (focused) Cinema.charcoal else Cinema.white
         val label = format(choice)
+        if (sectionSelector) return drawSection(canvas, label, focused)
         val center = height / 2f - if (adjustable) 5 * density else 0f
         canvas.drawText(label, end, center - (ink.ascent() + ink.descent()) / 2, ink)
         if (!adjustable) return

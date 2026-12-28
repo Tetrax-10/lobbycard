@@ -8,6 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LookTest {
+    @Test fun savedThemeIsSeparateFromTheRenderedBatch() {
+        assertEquals(Theme.COLOR, Look.theme(emptyMap<String, String>()))
+        assertEquals(Theme.DARK, Look.theme(mapOf("theme" to "DARK")))
+        val edited = mapOf("theme" to "COLOR", "lookTheme" to "DARK")
+        assertEquals(Theme.DARK, Look.theme(edited))
+        assertEquals(Theme.COLOR, Look.theme(edited, useRendered = true))
+    }
+
     @Test fun liquidGlassBendsTheRimAndKeepsTheCenter() {
         val pixels = IntArray(300 * 157) { if (it / 300 in 13..30) 0xffff0000.toInt() else 0xff505050.toInt() }
         for (radius in listOf(0f, 20f, 78f)) {

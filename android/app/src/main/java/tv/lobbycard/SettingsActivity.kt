@@ -2519,16 +2519,17 @@ class SettingsActivity : Activity() {
         FALLBACK("Rating fallback"), RELEASE("Availability"), STREAMING("Where to watch")
     }
 
-    private fun lookMenu(theme: Theme, card: CachedCard?, onSave: () -> Unit) {
+    private fun lookMenu(theme: Theme, card: CachedCard?, onSave: (Theme) -> Unit) {
         val dialog = Menu("Look")
         var draft = Look.load(this)
+        var draftTheme = theme
         val sections = LookPage.entries
-        val category = ChoiceRow(this, "Edit", sections, sections.first()) { it.title }
+        val category = ChoiceRow(this, "Edit", sections, sections.first(), sectionSelector = true) { it.title }
         val pages = FrameLayout(this)
         val left = CinemaColumn(this).apply {
             gravity = Gravity.TOP
             put(category, 48)
-            put(pages, 250, 6)
+            put(pages, 250, 8)
         }
         val image = WallpaperPreview(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -2543,7 +2544,7 @@ class SettingsActivity : Activity() {
             addView(image, LinearLayout.LayoutParams(-1, -2))
             put(caption, 28, 4)
         }
-        val preview = LookPreview(this, image, caption, theme)
+        val preview = LookPreview(this, image, caption)
         val content = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(left, LinearLayout.LayoutParams(dp(292), -1))
@@ -2569,16 +2570,16 @@ class SettingsActivity : Activity() {
         fun refreshPreview() {
             val movie = when (category.choice) {
                 LookPage.BACKDROP -> null
-                LookPage.BOXES -> return preview.update(draft, draft.movieRatings.isNotEmpty(),
+                LookPage.BOXES -> return preview.update(draft, draftTheme, draft.movieRatings.isNotEmpty(),
                     if (closeUp) LookPreview.Example.BOXES else null)
                 LookPage.SIZES -> draft.movieRatings.isNotEmpty()
                 LookPage.MOVIES -> true
                 LookPage.TV -> false
-                LookPage.FALLBACK -> return preview.update(draft, fallbackMovie, LookPreview.Example.FALLBACK)
-                LookPage.RELEASE -> return preview.update(draft, null, LookPreview.Example.RELEASE)
-                LookPage.STREAMING -> return preview.update(draft, null, LookPreview.Example.STREAMING)
+                LookPage.FALLBACK -> return preview.update(draft, draftTheme, fallbackMovie, LookPreview.Example.FALLBACK)
+                LookPage.RELEASE -> return preview.update(draft, draftTheme, null, LookPreview.Example.RELEASE)
+                LookPage.STREAMING -> return preview.update(draft, draftTheme, null, LookPreview.Example.STREAMING)
             }
-            preview.update(draft, movie)
+            preview.update(draft, draftTheme, movie)
         }
         fun page(section: LookPage): View {
             val controls = CinemaColumn(this).apply { gravity = Gravity.TOP }
@@ -2594,15 +2595,26 @@ class SettingsActivity : Activity() {
                 return row
             }
             if (section == LookPage.BACKDROP) {
+                val themeRow = ChoiceRow(this, "Theme", Theme.entries, draftTheme) {
+                    if (it == Theme.COLOR) "Color" else "Dark"
+                }
+                controls.put(themeRow, 48, 2)
+                help(themeRow, "← →  Choose a background drawn from the artwork or a dark background.")
                 slider("Artwork size", 66..100, Math.round(draft.backdropScale * 100), "%",
                     "Shrink toward the top right to reveal more background.") { draft.copy(backdropScale = it / 100f) }
                 slider("Gradient", 0..200, draft.gradient, "%",
                     "Darken the left and bottom edges of the artwork.") { draft.copy(gradient = it) }
-                if (theme == Theme.COLOR) {
-                    slider("Grain", Look.MIN_GRAIN..Look.MAX_GRAIN, draft.grain, "", "Adjust the texture of the color background.") {
-                        draft.copy(grain = it)
-                    }
-                } else controls.put(label("Grain is available in COLOR.", 13, muted), 48, 2)
+                val grain = slider("Grain", Look.MIN_GRAIN..Look.MAX_GRAIN, draft.grain, "",
+                    "Adjust the texture of the color background.") { draft.copy(grain = it) }
+                fun showGrain() {
+                    grain.visibility = if (draftTheme == Theme.COLOR) View.VISIBLE else View.GONE
+                }
+                themeRow.changed = {
+                    draftTheme = themeRow.choice
+                    showGrain()
+                    refreshPreview()
+                }
+                showGrain()
             } else if (section == LookPage.BOXES) {
                 val finish = ChoiceRow(this, "Finish", BoxFinish.entries, draft.boxStyle.finish) { it.title }
                 controls.put(finish, 48, 2)
@@ -2783,12 +2795,13 @@ class SettingsActivity : Activity() {
         help(reset, "Preview the original backdrop and ratings. Save to keep the reset.")
         help(cancel, "Discard changes and return to Appearance and rotation.")
         save.setOnClickListener {
-            Look.save(this, draft)
+            Look.save(this, draft, draftTheme)
             dialog.dismiss()
-            onSave()
+            onSave(draftTheme)
         }
         reset.setOnClickListener {
             draft = Look.DEFAULT
+            draftTheme = Theme.COLOR
             pages.removeAllViews()
             panels = sections.map { page(it) }
             showControls()
@@ -2823,7 +2836,7 @@ class SettingsActivity : Activity() {
         ListWebServer.onChanged = {
             runOnUiThread { if (!isDestroyed) refreshListsUi?.invoke() }
         }
-        var theme = Theme.valueOf(prefs.getString("theme", "COLOR")!!)
+        var theme = Look.theme(prefs.all)
         var size = Resolution.valueOf(prefs.getString("resolution", Resolution.UHD.name)!!)
         var batch = prefs.getInt("batch", 40)
         var familyOnly = prefs.getBoolean("familyOnly", false)
@@ -3366,7 +3379,6 @@ class SettingsActivity : Activity() {
         style.setOnClickListener {
             val dialog = Menu("Appearance and rotation")
             val panel = dialog.panel
-            val themeRow = ChoiceRow(this, "Theme", Theme.entries, theme) { it.name }
             val sizeRow = ChoiceRow(this, "Resolution", Resolution.entries, size) { it.label }
             val amount = ChoiceRow(this, "Batch size", (1..100).toList(), batch, continuous = true) { it.toString() }
             val intervals = listOf(10, 30, 60, 360, 0)
@@ -3400,17 +3412,22 @@ class SettingsActivity : Activity() {
                 else -> "1920 × 1080. Faster rendering and lower memory use."
             }
             fun row(button: Button, help: () -> String) {
-                panel.put(button, 48, 6)
+                panel.put(button, 48)
                 button.setOnFocusChangeListener { _, focused -> if (focused) setHint(help()) }
             }
-            row(themeRow) { "← →  Change setting        OK  Next option" }
             var newLook = NewChanges.unseenAppearance(
                 prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, ""))
             val look = navigation().apply {
+                Cinema.primary(this)
+                textSize = 17f
                 text = if (newLook) boxed("Customize look", "New") else "Customize look"
                 icons(R.drawable.sparkles, R.drawable.arrow_right)
+                setOnFocusChangeListener { _, focused ->
+                    if (focused) setHint("Preview themes, artwork, ratings and streaming logos.")
+                }
             }
-            row(look) { "Preview the backdrop and choose which ratings appear for movies and TV." }
+            dialog.pinTop(look, 52, 4)
+            dialog.pinTop(Space(this), 8)
             look.setOnClickListener {
                 if (newLook) {
                     newLook = false
@@ -3422,7 +3439,9 @@ class SettingsActivity : Activity() {
                 val card = cachedCards(prefs.all).find {
                     it.file == displayedFile && (!familyRow.choice || isFamilyRated(it.cert))
                 }
-                lookMenu(themeRow.choice, card) {
+                lookMenu(theme, card) { savedTheme ->
+                    theme = savedTheme
+                    style.value = summary()
                     val message = "Look saved. Generate wallpapers to apply it."
                     setHint(message)
                     status.text = message
@@ -3442,9 +3461,10 @@ class SettingsActivity : Activity() {
             val familyHelp = "Avoid non-family titles. Allows G, PG, TV-Y, TV-Y7, TV-G and TV-PG."
             row(familyRow) { familyHelp }
             familyRow.changed = { setHint(familyHelp) }
-            dialog.boxScroll(menuBoxHeight(7, menuRowCapacity(198)))
-            dialog.pin(hint, 54, 6)
-            dialog.pin(done, 48, 6)
+            // Header (80), pinned Look action (64) and footer (98) stay outside the list.
+            dialog.boxScroll(menuBoxHeight(5, menuRowCapacity(242, 48), 48))
+            dialog.pin(hint, 42, 4)
+            dialog.pin(done, 48, 4)
             val doneHelp = "Timing saves now. Apply a preview to change the wallpaper."
             done.setOnFocusChangeListener { _, focused -> if (focused) setHint(doneHelp) }
             done.setOnClickListener {
@@ -3455,9 +3475,8 @@ class SettingsActivity : Activity() {
                     .putBoolean("familyOnly", chosenFamily).apply()
                 familyOnly = chosenFamily
                 dialog.dismiss()
-                if (theme != themeRow.choice || size != sizeRow.choice || batch != amount.choice || familyChanged) {
+                if (size != sizeRow.choice || batch != amount.choice || familyChanged) {
                     batch = amount.choice
-                    theme = themeRow.choice
                     size = sizeRow.choice
                     style.value = summary()
                     connect.text = generateLabel()
@@ -3470,7 +3489,7 @@ class SettingsActivity : Activity() {
                     connect.requestFocus()
                 }
             }
-            dialog.open(themeRow, 400)
+            dialog.open(look, 400)
         }
         connect.setOnClickListener { refresh() }
         address.setOnEditorActionListener { _, _, _ -> picker.requestFocus(); false }

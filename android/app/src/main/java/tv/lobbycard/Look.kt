@@ -136,6 +136,7 @@ internal data class Look(
 
     companion object {
         const val PREFS_KEY = "look"
+        private const val THEME_KEY = "lookTheme"
         const val DEFAULT_BACKDROP_SCALE = 0.90f
         const val DEFAULT_GRAIN = 14
         const val DEFAULT_GRADIENT = 100
@@ -230,9 +231,17 @@ internal data class Look(
 
         fun load(c: Context): Look = parse(Wallpapers.prefs(c).getString(PREFS_KEY, null))
 
-        fun save(c: Context, look: Look) {
+        // The original "theme" key describes the generated batch, including pending server imports.
+        fun theme(prefs: Map<String, *>, useRendered: Boolean = false): Theme {
+            val selected = if (useRendered) null else prefs[THEME_KEY]
+            val name = selected ?: prefs["theme"]
+            return Theme.entries.firstOrNull { it.name == name } ?: Theme.COLOR
+        }
+
+        fun save(c: Context, look: Look, theme: Theme) {
             val normalized = normalize(look)
-            Wallpapers.prefs(c).edit().putString(PREFS_KEY, normalized.toJson().toString()).apply()
+            Wallpapers.prefs(c).edit().putString(PREFS_KEY, normalized.toJson().toString())
+                .putString(THEME_KEY, theme.name).apply()
         }
     }
 }
