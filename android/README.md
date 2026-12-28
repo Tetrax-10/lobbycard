@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.2.2** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.3.0** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.2.2.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.2/lobbycard-1.2.2.apk)
+Download the signed universal [lobbycard-1.3.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.3.0/lobbycard-1.3.0.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.2.2.apk
+adb install -r lobbycard-1.3.0.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.2.2 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.3.0 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -93,7 +93,7 @@ Premium and select Lobbycard under the launcher wallpaper provider settings.
 
 ### First run
 
-- **Standalone:** Press **Mode** to choose Standalone, open **Manage accounts →
+- **Standalone:** Press **Mode** to choose Standalone, open **Accounts →
   TMDB**, and enter a TMDB API key or read token. Add optional accounts, choose
   a source under **Library**, and select **Generate**. No server is required.
 - **Server:** Start the [Docker server](../server/README.md), choose
@@ -114,14 +114,15 @@ NOTICE using `:app:assembleGithubDebug` and `:app:testGithubDebugUnitTest`.
 Press OK on **Mode** to switch. A successful preview activates the selected
 mode and theme for Projectivy. The saved server address survives mode changes.
 
-**Standalone:** Choose Manage accounts → TMDB and enter a TMDB API key or read token.
+**Standalone:** Choose Accounts → TMDB and enter a TMDB API key or read token.
 MDBList is a separate account with its own API key and supplies optional ratings
 plus Watchlist and Watched history lists. Updating TMDB replaces only the TMDB
 key and preserves a saved MDBList key; removing TMDB removes all saved accounts.
 Credentials and paired server tokens are encrypted using Android Keystore and excluded from backups. Removal leaves
-cached images available. Open **Appearance and rotation** and use Left/Right to
-choose COLOR or DARK, 4K (default) or 1080p, and batch size. Select Done, then
-Generate. Back cancels changes in the panel. The TV needs internet access to fetch
+cached images available. In **Appearance → Customize look → Backdrop**, switch
+between Color and Dark and choose **Save look**. In **Appearance**, choose
+4K (default) or 1080p and the batch size. Select Done, then Generate.
+The TV needs internet access to fetch
 lists from the selected service, artwork and ratings. It renders directly at the
 chosen resolution. COLOR includes fine grain in the blurred background, with softer
 monochrome grain in 1080p; DARK keeps a black background.
