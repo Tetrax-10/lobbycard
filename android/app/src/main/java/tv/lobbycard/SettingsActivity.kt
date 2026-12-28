@@ -96,7 +96,8 @@ class SettingsActivity : Activity() {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
         setPadding(dp(12), 0, dp(8), 0)
     }
-    private fun section(value: String) = label(value, 12, Color.rgb(200, 191, 192)).apply {
+    private fun section(value: String) = label(value.uppercase(), 11, Cinema.muted).apply {
+        letterSpacing = 0.08f
         setPadding(dp(12), 0, 0, 0)
     }
     private fun roundedBox(fill: Int, radius: Int, strokeColor: Int? = null) =
@@ -211,11 +212,8 @@ class SettingsActivity : Activity() {
         private var backCallback: Any? = null
         /** Rounded card that stays a fixed size; the header and footer never scroll. */
         private val card = CinemaColumn(this@SettingsActivity).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(charcoal)
-                cornerRadius = dp(15).toFloat()
-            }
-            setPadding(dp(24), dp(18), dp(24), dp(24))
+            background = roundedBox(Color.rgb(23, 22, 28), 20, 0x24FFFFFF)
+            setPadding(dp(24), dp(20), dp(24), dp(22))
             clipChildren = true
             clipToPadding = true
             if (version == null) put(label(title, 21), 38)
@@ -1874,8 +1872,8 @@ class SettingsActivity : Activity() {
     private fun aboutMenu() {
         val dialog = Menu("About")
         val panel = dialog.panel
-        val boxFill = Color.rgb(30, 29, 37)
-        val boxStroke = Color.rgb(60, 57, 68)
+        val boxFill = Cinema.groupFill
+        val boxStroke = Cinema.groupStroke
 
         fun toast(text: String) {
             Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -1900,15 +1898,28 @@ class SettingsActivity : Activity() {
         val version = label("Version ${BuildConfig.VERSION_NAME}", 13, muted)
         val whatsNew = button("What’s new").apply {
             textSize = 12f
-            setPadding(dp(8), 0, dp(10), 0)
             icons(R.drawable.sparkles)
             compoundDrawablePadding = dp(5)
+        }
+        val whatsNewDot = NewDot(this)
+        fun updateWhatsNewDot() {
+            val unseen = NewChanges.unseenWhatsNew(
+                Wallpapers.prefs(this@SettingsActivity).getString(NewChanges.PREFS_WHATS_NEW_SEEN, ""))
+            whatsNewDot.visibility = if (unseen) View.VISIBLE else View.GONE
+            whatsNew.setPadding(dp(8), 0, dp(if (unseen) 20 else 10), 0)
+            whatsNew.contentDescription = if (unseen) "What’s new, new changes" else "What’s new"
+        }
+        updateWhatsNewDot()
+        val whatsNewFrame = FrameLayout(this).apply {
+            addView(whatsNew, FrameLayout.LayoutParams(-2, dp(28)))
+            addView(whatsNewDot, FrameLayout.LayoutParams(dp(12), dp(12),
+                Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(4) })
         }
         val pills = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(badge, LinearLayout.LayoutParams(-2, dp(28)))
-            addView(whatsNew, LinearLayout.LayoutParams(-2, dp(28)).apply { leftMargin = dp(6) })
+            addView(whatsNewFrame, LinearLayout.LayoutParams(-2, dp(28)).apply { leftMargin = dp(6) })
         }
         val heroText = CinemaColumn(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -2022,50 +2033,77 @@ class SettingsActivity : Activity() {
             }
         }
         updates.setOnClickListener { check(true) }
-        whatsNew.setOnClickListener { whatsNewMenu() }
+        whatsNew.setOnClickListener {
+            whatsNewMenu {
+                val edit = Wallpapers.prefs(this@SettingsActivity).edit()
+                    .putString(NewChanges.PREFS_WHATS_NEW_SEEN, NewChanges.notesVersion())
+                if (NewChanges.appearanceHasNew()) {
+                    edit.putString(NewChanges.PREFS_APPEARANCE_SEEN, NewChanges.baseVersion())
+                }
+                edit.apply()
+                updateWhatsNewDot()
+                refreshNewDots?.invoke()
+            }
+        }
         dialog.open(done, 560)
         check(false)
     }
 
     /** Keep these notes with the installed build so they also work offline. */
-    private fun whatsNewMenu() {
-        val dialog = Menu("What’s new", BuildConfig.VERSION_NAME)
+    private fun whatsNewMenu(onSeen: () -> Unit = {}) {
+        val notesVersion = NewChanges.notesVersion()
+        val dialog = Menu("What’s new", notesVersion)
         fun feature(icon: Int, title: String, description: String) {
-            val row = LinearLayout(this).apply {
-                gravity = Gravity.TOP
-                setPadding(dp(12), dp(7), dp(14), dp(7))
-                background = roundedBox(Color.rgb(30, 29, 37), 12, Cinema.edge)
+            val iconBox = FrameLayout(this).apply {
+                background = roundedBox(Color.rgb(53, 35, 27), 10)
             }
-            row.addView(label("", 14).apply {
-                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
-                compoundDrawableTintList = android.content.res.ColorStateList.valueOf(orange)
-            }, LinearLayout.LayoutParams(dp(34), dp(24)))
+            iconBox.addView(ImageView(this).apply {
+                setImageResource(icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageTintList(android.content.res.ColorStateList.valueOf(orange))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
             val text = CinemaColumn(this).apply {
-                addView(label(title, 16).apply { setTypeface(inter, android.graphics.Typeface.BOLD) })
-                addView(label(description, 13, muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+                gravity = Gravity.TOP
+                addView(label(title, 16).apply { setTypeface(inter, android.graphics.Typeface.BOLD) },
+                    LinearLayout.LayoutParams(-1, -2))
+                addView(label(description, 13, muted).apply { maxLines = 3 },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
             }
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            dialog.panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                setPadding(dp(11), dp(10), dp(12), dp(10))
+                background = roundedBox(Cinema.groupFill, 14, Cinema.groupStroke)
+                addView(iconBox, LinearLayout.LayoutParams(dp(34), dp(34)))
+                addView(text, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+            }
+            dialog.panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        if (BuildConfig.VERSION_NAME == "1.2.1") {
-            feature(R.drawable.countdown, "Count down to release day",
-                "Find cinema dates, digital releases and TV premieres by region.")
-            feature(R.drawable.mode, "Where to watch",
-                "Group service logos before or after ratings, one per service.")
-            feature(R.drawable.star, "Choose backup ratings",
-                "Set separate minimums for movies and TV. Pick which providers can fill missing spots in Customize look → Rating fallback.")
-            feature(R.drawable.wallpaper, "Clearer artwork and scores",
-                "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
-        } else {
-            feature(R.drawable.star, "Style your rating boxes",
-                "Choose frosted, regular, clear or liquid glass, or keep just the outline. Release dates and streaming logos match.")
-            feature(R.drawable.mode, "Adjust the glass",
-                "Round the corners, set the effect strength and choose a bright or dark tint.")
-            feature(R.drawable.wallpaper, "Preview the details",
-                "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
+        // Notes stay per release; update them with NewChanges.NOTES_VERSION for the next release.
+        when (notesVersion) {
+            "1.2.1" -> {
+                feature(R.drawable.countdown, "Count down to release day",
+                    "Find cinema dates, digital releases and TV premieres by region.")
+                feature(R.drawable.mode, "Where to watch",
+                    "Group service logos before or after ratings, one per service.")
+                feature(R.drawable.star, "Choose backup ratings",
+                    "Set separate minimums for movies and TV. Pick which providers can fill missing spots in Customize look → Rating fallback.")
+                feature(R.drawable.wallpaper, "Clearer artwork and scores",
+                    "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
+            }
+            else -> {
+                feature(R.drawable.star, "Style your rating boxes",
+                    "Choose frosted, regular, clear or liquid glass, or keep just the outline. Release dates and streaming logos match.")
+                feature(R.drawable.mode, "Adjust the glass",
+                    "Round the corners, set the effect strength and choose a bright or dark tint.")
+                feature(R.drawable.wallpaper, "Preview the details",
+                    "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
+            }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
         dialog.pin(done, 48, 12)
+        onSeen()
         dialog.open(done, 588)
     }
 
@@ -2283,6 +2321,7 @@ class SettingsActivity : Activity() {
     private var confirmExit: (() -> Unit)? = null
     private var syncListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var updateCheck: (() -> Unit)? = null
+    private var refreshNewDots: (() -> Unit)? = null
 
     // API 33+ registers an OnBackInvokedCallback only while the job is active.
     private fun ratingControls(panel: CinemaColumn, hint: TextView, movie: Boolean,
@@ -2781,29 +2820,50 @@ class SettingsActivity : Activity() {
         var batch = prefs.getInt("batch", 40)
         var familyOnly = prefs.getBoolean("familyOnly", false)
         val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(44), dp(20), dp(44), dp(20))
+            setPadding(dp(44), dp(14), dp(44), dp(14))
             gravity = Gravity.CENTER_VERTICAL
         }
-        val left = CinemaColumn(this)
-        val right = CinemaColumn(this).apply {
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xb91a191f.toInt())
-                setStroke(1, 0x25ffffff)
-                cornerRadius = dp(15).toFloat()
-            }
+        val left = CinemaColumn(this).apply {
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            background = roundedBox(Cinema.sidebarFill, 20, Cinema.panelStroke)
+            clipChildren = false
+            clipToPadding = false
         }
-        root.addView(left, LinearLayout.LayoutParams(dp(350), -1))
+        val right = CinemaColumn(this).apply {
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = roundedBox(Cinema.panelFill, 20, Cinema.panelStroke)
+            clipChildren = false
+            clipToPadding = false
+        }
+        root.addView(left, LinearLayout.LayoutParams(dp(360), -2))
         root.addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(24) })
-        left.addView(FrameLayout(this).apply {
+        fun divider() = View(this).apply { setBackgroundColor(Cinema.separator) }
+        fun dividerParams() = LinearLayout.LayoutParams(-1, dp(1)).apply {
+            marginStart = dp(40)
+            marginEnd = dp(6)
+        }
+        fun groupCard() = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox(Cinema.groupFill, 14, Cinema.groupStroke)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            clipChildren = false
+            clipToPadding = false
+        }
+        left.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(6), 0)
             addView(ImageView(this@SettingsActivity).apply {
                 setImageResource(R.drawable.lobby_logo)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = "Lobbycard"
-            }, FrameLayout.LayoutParams(dp(200), dp(30), Gravity.START or Gravity.CENTER_VERTICAL))
-        }, LinearLayout.LayoutParams(-1, dp(58)))
+            }, LinearLayout.LayoutParams(dp(182), dp(27)))
+            addView(Space(this@SettingsActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(label("Settings", 12, muted))
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(8) })
         var mode = Mode.valueOf(prefs.getString("mode", Mode.SERVER.name)!!)
         var feed = Source.valueOf(prefs.getString("source", Source.TRENDING.name)!!)
         var media = runCatching {
@@ -2812,14 +2872,10 @@ class SettingsActivity : Activity() {
         if (feed == Source.LETTERBOXD_LIST) {
             LetterboxdLists.active(this)?.let { media = LetterboxdLists.media(this, it.path) }
         }
-        val switch = navigation().apply {
-            icons(R.drawable.mode)
-            setSingleLine(true)
-        }
-        val picker = navigation().apply {
-            textSize = 14f
-            setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        fun summary() = "${theme.name} · ${size.label}"
+        val switch = SettingRow(this).apply {
+            title = "Mode"
+            setIcon(R.drawable.mode)
         }
         val address = EditText(this).apply {
             typeface = inter
@@ -2829,41 +2885,87 @@ class SettingsActivity : Activity() {
             hint = "Server address"
             contentDescription = "Server address"
             setSingleLine()
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_DONE
             setText(prefs.getString("address", ""))
             Cinema.field(this)
+            setPadding(dp(10), 0, dp(12), 0)
+            compoundDrawablePadding = dp(10)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.server, 0, 0, 0)
+            setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Cinema.iconText))
             setSelectAllOnFocus(true)
         }
-        val accounts = section("Accounts")
-        val access = navigation()
-        left.put(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            addView(switch, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(address, LinearLayout.LayoutParams(dp(184), -1).apply { marginStart = dp(6) })
-        }, 41)
-        left.put(section("Library"), 26, 10)
-        left.put(picker, 41, 3)
-        left.put(accounts, 26, 10)
-        left.put(access, 41)
-        left.put(section("Appearance and rotation"), 26, 10)
-        fun summary() = boxed("Wallpaper", theme.name, size.label)
-        val style = navigation().apply {
-            text = summary()
-            icons(R.drawable.wallpaper, R.drawable.expand)
+        val picker = SettingRow(this).apply {
+            title = "Library"
+            setChevron(true)
         }
-        left.put(style, 41)
-        val connect = button("Connect & preview")
-        left.put(connect, 46, 12)
-        val status = label("Enter your server’s LAN address or HTTPS URL.", 13, muted)
-        left.put(status, 50, 6)
-        val about = navigation().apply {
-            text = "About Lobbycard"
-            icons(R.drawable.info, R.drawable.arrow_right)
+        val connectionCard = groupCard()
+        val dividerAfterMode = divider()
+        val dividerAfterAddress = divider()
+        connectionCard.addView(switch, LinearLayout.LayoutParams(-1, dp(46)))
+        connectionCard.addView(dividerAfterMode, dividerParams())
+        connectionCard.addView(address, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            topMargin = dp(1)
+            bottomMargin = dp(1)
+        })
+        connectionCard.addView(dividerAfterAddress, dividerParams())
+        connectionCard.addView(picker, LinearLayout.LayoutParams(-1, dp(46)))
+        left.addView(connectionCard, LinearLayout.LayoutParams(-1, -2))
+
+        var savedAccounts: Set<String>? = null
+        fun accountSummary(saved: Set<String>?): String = when {
+            saved == null -> "Manage"
+            Source.TRENDING.provider !in saved -> "Set up TMDB"
+            else -> "${saved.size} connected"
         }
-        left.put(about, 38, 6)
+        val access = SettingRow(this).apply {
+            title = "Accounts"
+            setIcon(R.drawable.account)
+            setChevron(true)
+            value = "Manage"
+        }
+        val style = SettingRow(this).apply {
+            title = "Appearance"
+            setIcon(R.drawable.wallpaper)
+            setChevron(true)
+            setNew(true)
+            value = summary()
+        }
+        val personalizationCard = groupCard()
+        personalizationCard.addView(access, LinearLayout.LayoutParams(-1, dp(46)))
+        personalizationCard.addView(divider(), dividerParams())
+        personalizationCard.addView(style, LinearLayout.LayoutParams(-1, dp(46)))
+        left.addView(personalizationCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val connect = button("Connect & preview").apply {
+            Cinema.primary(this)
+            setOnFocusChangeListener { _, focused -> focusScale(this, focused) }
+        }
+        left.addView(connect, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(10) })
+        val status = label("Enter your server’s LAN address or HTTPS URL.", 13, muted).apply {
+            maxLines = 2
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setLineSpacing(0f, 1.05f)
+        }
+        left.addView(status, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+        val about = SettingRow(this).apply {
+            title = "About Lobbycard"
+            setIcon(R.drawable.info)
+            setChevron(true)
+        }
+        val aboutCard = groupCard()
+        aboutCard.addView(about, LinearLayout.LayoutParams(-1, dp(44)))
+        left.addView(aboutCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         about.setOnClickListener { aboutMenu() }
+        fun updateNewDots() {
+            about.setNew(NewChanges.unseenWhatsNew(
+                prefs.getString(NewChanges.PREFS_WHATS_NEW_SEEN, "")))
+            style.setNew(NewChanges.unseenAppearance(
+                prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, "")))
+        }
+        refreshNewDots = { updateNewDots() }
+        updateNewDots()
 
         val updateBanner = button("").apply {
             textSize = 12f
@@ -2959,14 +3061,22 @@ class SettingsActivity : Activity() {
             if (prefs.contains("serverJob")) "View server progress" else "Generate on server"
         } else
             if (batch == 1) "Generate wallpaper" else "Generate up to $batch"
+        fun refreshAccounts() {
+            loadSaved { saved ->
+                if (isDestroyed) return@loadSaved
+                savedAccounts = saved
+                access.value = accountSummary(saved)
+            }
+        }
         fun controls() {
             val local = mode == Mode.STANDALONE
-            switch.text = boxed("Mode", if (local) "Standalone" else "Server")
+            switch.value = if (local) "Standalone" else "Server"
             address.visibility = if (local) View.GONE else View.VISIBLE
-            picker.text = boxed(feed.provider, sourceLabel(feed), media.labelFor(feed.provider))
-            picker.service(feed, R.drawable.expand)
-            access.text = "Manage accounts"
-            access.icons(R.drawable.account, R.drawable.arrow_right)
+            dividerAfterAddress.visibility = if (local) View.GONE else View.VISIBLE
+            picker.value = listOf(feed.provider, sourceLabel(feed), media.labelFor(feed.provider))
+                .joinToString(" · ")
+            picker.setIcon(providerIcon(feed.provider))
+            access.value = accountSummary(savedAccounts)
             connect.text = generateLabel()
             status.text = if (local) "Generate wallpapers on this TV."
                 else prefs.getString("serverProgress", "This TV selects titles. Your server renders them.")
@@ -2988,7 +3098,15 @@ class SettingsActivity : Activity() {
             access.isClickable = false
             loadSaved { saved ->
                 access.isClickable = true
-                if (!isFinishing && !isDestroyed) manageAccounts(feed, saved) { controls(); status.text = it }
+                if (!isFinishing && !isDestroyed) {
+                    savedAccounts = saved
+                    access.value = accountSummary(saved)
+                    manageAccounts(feed, saved) {
+                        controls()
+                        refreshAccounts()
+                        status.text = it
+                    }
+                }
             }
         }
         var running = false
@@ -3269,12 +3387,21 @@ class SettingsActivity : Activity() {
                 button.setOnFocusChangeListener { _, focused -> if (focused) setHint(help()) }
             }
             row(themeRow) { "← →  Change setting        OK  Next option" }
+            var newLook = NewChanges.unseenAppearance(
+                prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, ""))
             val look = navigation().apply {
-                text = "Customize look"
+                text = if (newLook) boxed("Customize look", "New") else "Customize look"
                 icons(R.drawable.sparkles, R.drawable.arrow_right)
             }
             row(look) { "Preview the backdrop and choose which ratings appear for movies and TV." }
             look.setOnClickListener {
+                if (newLook) {
+                    newLook = false
+                    prefs.edit().putString(NewChanges.PREFS_APPEARANCE_SEEN,
+                        NewChanges.baseVersion()).apply()
+                    look.text = "Customize look"
+                    refreshNewDots?.invoke()
+                }
                 val card = cachedCards(prefs.all).find {
                     it.file == displayedFile && (!familyRow.choice || isFamilyRated(it.cert))
                 }
@@ -3315,7 +3442,7 @@ class SettingsActivity : Activity() {
                     batch = amount.choice
                     theme = themeRow.choice
                     size = sizeRow.choice
-                    style.text = summary()
+                    style.value = summary()
                     connect.text = generateLabel()
                     if (familyChanged) showCached()
                     status.text = when {
@@ -3335,6 +3462,7 @@ class SettingsActivity : Activity() {
             addView(root)
         })
         controls()
+        refreshAccounts()
         showCached()
         syncListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (!isDestroyed) {
@@ -3365,6 +3493,7 @@ class SettingsActivity : Activity() {
         syncListener = null
         updateCheck = null
         refreshListsUi = null
+        refreshNewDots = null
         ListWebServer.onChanged = null
         ListWebServer.stop()
         super.onDestroy()

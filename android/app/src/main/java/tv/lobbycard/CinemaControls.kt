@@ -12,6 +12,7 @@ import android.graphics.ColorFilter
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -105,6 +106,15 @@ internal object Cinema {
     val greyDot = Color.rgb(96, 94, 101)
     val edge = Color.rgb(56, 56, 63)
     val graphite = Color.rgb(42, 42, 47)
+    val blue = Color.rgb(10, 132, 255)
+    val sidebarFill = 0xCC15151A.toInt()
+    val panelFill = 0xB91A191F.toInt()
+    val panelStroke = 0x26FFFFFF
+    val groupFill = Color.rgb(31, 30, 37)
+    val groupStroke = 0x14FFFFFF
+    val separator = 0x1FFFFFFF
+    val valueText = Color.rgb(198, 194, 189)
+    val iconText = Color.rgb(227, 223, 217)
     private val fieldFill = Color.rgb(24, 24, 28)
     const val RADIUS = 9f
     private val pressed = intArrayOf(android.R.attr.state_pressed)
@@ -121,6 +131,7 @@ internal object Cinema {
 
     fun button(view: Button, navigation: Boolean = false) = with(view) {
         elevation = 0f
+        stateListAnimator = null
         backgroundTintList = null
         background = StateListDrawable().apply {
             addState(pressed, view.surface(Color.rgb(232, 87, 19)))
@@ -130,9 +141,23 @@ internal object Cinema {
         setTextColor(ColorStateList(arrayOf(pressed, focused, idle), intArrayOf(charcoal, charcoal, white)))
     }
 
+    /** The main action on the settings screen: warm and prominent when idle, orange when focused. */
+    fun primary(view: Button) = with(view) {
+        elevation = 0f
+        stateListAnimator = null
+        backgroundTintList = null
+        background = StateListDrawable().apply {
+            addState(pressed, view.surface(Color.rgb(232, 87, 19)))
+            addState(focused, view.surface(orange))
+            addState(idle, view.surface(Color.rgb(49, 36, 30), 0x99FF641A.toInt()))
+        }
+        setTextColor(ColorStateList(arrayOf(pressed, focused, idle), intArrayOf(charcoal, charcoal, white)))
+    }
+
     /** A softly rose-tinted action that stays distinct from neutral tags and key hints. */
     fun exclude(view: Button) = with(view) {
         elevation = 0f
+        stateListAnimator = null
         backgroundTintList = null
         val rose = 0xffe0a096.toInt()
         background = StateListDrawable().apply {
@@ -519,4 +544,180 @@ internal class CinemaColumn(context: Context) : LinearLayout(context) {
         clipToPadding = false
     }
 
+}
+
+/** Lift a focused control slightly so focus is clear even without relying on colour alone. */
+internal fun focusScale(view: View, focused: Boolean, scale: Float = 1.02f) {
+    val target = if (focused) scale else 1f
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) {
+        view.scaleX = target
+        view.scaleY = target
+        return
+    }
+    view.animate().scaleX(target).scaleY(target).setDuration(110)
+        .setInterpolator(DecelerateInterpolator()).start()
+}
+
+/** A focusable settings row: leading icon, title, trailing value, optional blue dot and chevron. */
+internal class SettingRow(context: Context) : LinearLayout(context) {
+    private val density = resources.displayMetrics.density
+    private fun dp(n: Int) = (n * density).toInt()
+    private val states = arrayOf(
+        intArrayOf(android.R.attr.state_pressed),
+        intArrayOf(android.R.attr.state_focused),
+        intArrayOf())
+    private val iconView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setImageTintList(ColorStateList.valueOf(Cinema.iconText))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val titleView = TextView(context).apply {
+        typeface = context.bundledFont(R.font.inter_medium)
+        textSize = 15f
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+        gravity = Gravity.CENTER_VERTICAL
+        setTextColor(Cinema.white)
+    }
+    private val valueView = TextView(context).apply {
+        typeface = context.bundledFont(R.font.inter_medium)
+        textSize = 13.5f
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        setTextColor(Cinema.valueText)
+    }
+    private val chevron = ImageView(context).apply {
+        setImageResource(R.drawable.arrow_right)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setImageTintList(ColorStateList.valueOf(Cinema.iconText))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val dot = NewDot(context)
+    private var currentTitle = ""
+    private var currentValue = ""
+    private var rowActive = false
+
+    var title: String
+        get() = currentTitle
+        set(value) {
+            currentTitle = value
+            titleView.text = value
+            describe()
+        }
+    var value: String
+        get() = currentValue
+        set(text) {
+            currentValue = text
+            valueView.text = text
+            describe()
+        }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isFocusable = true
+        isClickable = true
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        setPadding(dp(10), 0, dp(6), 0)
+        background = StateListDrawable().apply {
+            addState(states[0], surface(Color.rgb(232, 87, 19)))
+            addState(states[1], surface(Cinema.orange))
+            addState(states[2], surface(Color.TRANSPARENT))
+        }
+        addView(iconView, LayoutParams(dp(20), dp(20)))
+        addView(titleView, LayoutParams(-2, -1).apply { marginStart = dp(10) })
+        addView(valueView, LayoutParams(0, -1, 1f).apply { marginStart = dp(8) })
+        addView(dot, LayoutParams(dp(12), dp(12)).apply { marginStart = dp(6) })
+        dot.visibility = View.GONE
+        addView(chevron, LayoutParams(dp(14), dp(14)).apply { marginStart = dp(4) })
+        chevron.visibility = View.GONE
+        describe()
+    }
+
+    private fun surface(fill: Int) = GradientDrawable().apply {
+        cornerRadius = 11 * density
+        setColor(fill)
+    }
+
+    fun setIcon(res: Int) {
+        iconView.setImageResource(res)
+        iconView.visibility = if (res == 0) View.GONE else View.VISIBLE
+    }
+
+    fun setChevron(show: Boolean) {
+        chevron.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    fun setNew(show: Boolean) {
+        dot.visibility = if (show) View.VISIBLE else View.GONE
+        describe()
+    }
+
+    fun isNew() = dot.visibility == View.VISIBLE
+
+    private fun describe() {
+        contentDescription = buildString {
+            append(currentTitle)
+            if (currentValue.isNotEmpty()) append(", ").append(currentValue)
+            if (isNew()) append(", new")
+        }
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        alpha = if (enabled) 1f else 0.38f
+        isFocusable = enabled
+        isClickable = enabled
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        focusScale(this, focused)
+    }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        val active = drawableState.contains(android.R.attr.state_focused) ||
+            drawableState.contains(android.R.attr.state_pressed)
+        if (active == rowActive) return
+        rowActive = active
+        titleView.setTextColor(if (active) Cinema.charcoal else Cinema.white)
+        valueView.setTextColor(if (active) Cinema.charcoal else Cinema.valueText)
+        val tint = ColorStateList.valueOf(if (active) Cinema.charcoal else Cinema.iconText)
+        iconView.setImageTintList(tint)
+        chevron.setImageTintList(tint)
+    }
+}
+
+/** Small blue dot marking a setting or release note with unseen changes. */
+internal class NewDot(context: Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    init {
+        isDuplicateParentStateEnabled = true
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val radius = minOf(width, height) * 0.31f
+        if (radius <= 0f) return
+        val cx = width / 2f
+        val cy = height / 2f
+        val active = drawableState.contains(android.R.attr.state_focused) ||
+            drawableState.contains(android.R.attr.state_pressed)
+        fill.color = if (active) 0x33000000 else 0x440A84FF
+        canvas.drawCircle(cx, cy, radius * 1.5f, fill)
+        fill.color = if (active) Color.rgb(74, 162, 255) else Cinema.blue
+        canvas.drawCircle(cx, cy, radius, fill)
+        if (active) {
+            ring.color = Cinema.charcoal
+            ring.strokeWidth = 1.4f * density
+            canvas.drawCircle(cx, cy, radius, ring)
+        }
+    }
 }
