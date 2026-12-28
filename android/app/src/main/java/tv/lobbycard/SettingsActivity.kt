@@ -2910,14 +2910,12 @@ class SettingsActivity : Activity() {
         }
         val connectionCard = groupCard()
         val dividerAfterMode = divider()
-        val dividerAfterAddress = divider()
         connectionCard.addView(switch, LinearLayout.LayoutParams(-1, dp(46)))
         connectionCard.addView(dividerAfterMode, dividerParams())
         connectionCard.addView(address, LinearLayout.LayoutParams(-1, dp(44)).apply {
             topMargin = dp(1)
-            bottomMargin = dp(1)
+            bottomMargin = dp(2)
         })
-        connectionCard.addView(dividerAfterAddress, dividerParams())
         connectionCard.addView(picker, LinearLayout.LayoutParams(-1, dp(46)))
         left.addView(connectionCard, LinearLayout.LayoutParams(-1, -2))
 
@@ -2941,10 +2939,22 @@ class SettingsActivity : Activity() {
             value = summary()
         }
         val personalizationCard = groupCard()
+        val dividerAfterAccounts = divider()
         personalizationCard.addView(access, LinearLayout.LayoutParams(-1, dp(46)))
-        personalizationCard.addView(divider(), dividerParams())
+        personalizationCard.addView(dividerAfterAccounts, dividerParams())
         personalizationCard.addView(style, LinearLayout.LayoutParams(-1, dp(46)))
         left.addView(personalizationCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        // Preserve the gap when a highlight or the address field already separates the rows.
+        fun updateDividers() {
+            dividerAfterMode.visibility = if (mode == Mode.SERVER || switch.hasFocus() || picker.hasFocus())
+                View.INVISIBLE else View.VISIBLE
+            dividerAfterAccounts.visibility = if (access.hasFocus() || style.hasFocus())
+                View.INVISIBLE else View.VISIBLE
+        }
+        for (row in listOf(switch, picker, access, style)) {
+            row.setOnFocusChangeListener { _, _ -> updateDividers() }
+        }
 
         val connect = button("Connect & preview").apply {
             Cinema.primary(this)
@@ -3079,7 +3089,7 @@ class SettingsActivity : Activity() {
             val local = mode == Mode.STANDALONE
             switch.value = if (local) "Standalone" else "Server"
             address.visibility = if (local) View.GONE else View.VISIBLE
-            dividerAfterAddress.visibility = if (local) View.GONE else View.VISIBLE
+            updateDividers()
             picker.value = listOf(feed.provider, sourceLabel(feed), media.labelFor(feed.provider))
                 .joinToString(" · ")
             picker.setIcon(providerIcon(feed.provider))

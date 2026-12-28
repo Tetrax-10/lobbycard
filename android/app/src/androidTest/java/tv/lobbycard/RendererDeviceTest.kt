@@ -2,14 +2,41 @@ package tv.lobbycard
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 
 class RendererDeviceTest {
+    @Test fun liquidBadgesMatchFreshDrawsAtEveryPosition() {
+        val target = Bitmap.createBitmap(Backdrop.WIDTH, 221, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(target)
+        val background = 0xff18202a.toInt()
+        for (dark in listOf(false, true)) {
+            fun glass() = BadgeGlass(target, BoxStyle(BoxFinish.LIQUID, dark = dark), 1f, 32f, false)
+            fun drawRow(shared: BadgeGlass?): IntArray {
+                target.eraseColor(background)
+                // Match coordinates exactly, including antialiasing at the rounded corners.
+                for (x in listOf(230f, 562f, 894f)) {
+                    val box = shared ?: glass()
+                    box.draw(canvas, x, 300f)
+                    if (shared == null) box.recycle()
+                }
+                shared?.recycle()
+                return IntArray(964 * 157).also { target.getPixels(it, 0, 964, 230, 32, 964, 157) }
+            }
+            val reference = drawRow(null)
+            assertNotEquals(background, reference[78 * 964 + 150])
+            assertArrayEquals(reference, drawRow(glass()))
+        }
+        target.recycle()
+    }
+
     @Test fun renderOfflineWithBundledFontsAndMovieMetadata() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val renderer = Renderer(context)

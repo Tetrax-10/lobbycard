@@ -56,6 +56,8 @@ internal class BadgeGlass(
                 liquidGlass(pixels, w, h, radius * factor, strength, style.dark, ambient),
                 w, h, Bitmap.Config.ARGB_8888)
             paint.style = Paint.Style.FILL
+            // Strength is already baked into the lens. Discard the previous badge's rim alpha.
+            paint.alpha = 255
             paint.shader = shader(lens, x, top, width, height)
             canvas.drawRoundRect(rect, radius, radius, paint)
             paint.shader = null

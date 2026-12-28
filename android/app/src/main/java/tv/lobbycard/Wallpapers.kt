@@ -168,8 +168,11 @@ object Wallpapers {
             else -> Look.PREFS_KEY
         }] as? String)
         val lookSignature = look.signature()
-        // Only Liquid glass artwork changed; keep cached Frosted and other finishes valid.
-        val renderRevision = RENDER_REVISION + if (look.boxStyle.finish == BoxFinish.LIQUID) 2 else 0
+        val renderRevision = RENDER_REVISION + when {
+            look.boxStyle.finish != BoxFinish.LIQUID -> 0
+            mode == Mode.SERVER -> 2
+            else -> 3 // Standalone now draws every lens at full opacity before adding the rim.
+        }
         val sameRender = before["renderRevision"] == renderRevision &&
             (before["renderedLook"] as? String ?: "") == lookSignature
         val old = rotationCards(before, familyOnly, excluded).filter { File(dir, it.file).isFile }
