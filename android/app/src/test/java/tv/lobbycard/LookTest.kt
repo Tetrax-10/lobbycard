@@ -8,6 +8,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LookTest {
+    @Test fun liquidGlassBendsTheRimAndKeepsTheCenter() {
+        val pixels = IntArray(300 * 157) { if (it / 300 in 13..30) 0xffff0000.toInt() else 0xff505050.toInt() }
+        for (radius in listOf(0f, 20f, 78f)) {
+            val lens = refract(pixels, 300, 157, radius, 1f)
+            val edge = lens[4 * 300 + 150]
+            assertTrue((edge shr 16 and 255) > (edge and 255))
+            assertEquals(pixels[78 * 300 + 150], lens[78 * 300 + 150])
+            assertTrue(pixels.contentEquals(refract(pixels, 300, 157, radius, 0f)))
+        }
+    }
+
+    @Test fun boxStylesPreserveOldProfilesAndTravelToTheServer() {
+        val old = Look.parse("""{"ratingSize":120}""")
+        assertEquals(BoxStyle(), old.boxStyle)
+        assertFalse(old.toJson().has("boxStyle"))
+        assertEquals(BoxStyle(radius = 100, strength = 0), Look.parse(
+            """{"boxStyle":{"radius":120,"strength":-1,"finish":"?","tint":"?"}}""").boxStyle)
+        for (finish in BoxFinish.entries) {
+            val look = old.copy(boxStyle = BoxStyle(finish, 75, 90, true))
+            assertEquals(look, Look.parse(look.signature()))
+            val request = JSONObject(renderBody(listOf(TitleId(true, 7)), false, Theme.DARK, look))
+            assertEquals(look, Look.fromJson(request.getJSONObject("look")))
+        }
+    }
+
     @Test fun onlyBlackWordmarksAreWhitened() {
         val pixels = IntArray(100) { 0xff090909.toInt() }
         assertTrue(blackWordmark(pixels))

@@ -12,6 +12,20 @@ import wallpaper_engine as engine
 
 
 class LookTests(unittest.TestCase):
+    def test_box_style_normalization_and_cache(self):
+        original = {"ratingSize": 120}
+        self.assertEqual(look.look_hash(original), look.look_hash(dict(original, boxStyle=look.DEFAULT_BOX_STYLE)))
+        self.assertEqual(look.normalize_box_style({"radius": -1, "strength": 110}),
+                         dict(look.DEFAULT_BOX_STYLE, radius=0, strength=100))
+        for finish in ("FROSTED", "CLEAR", "GLASS", "LIQUID", "OUTLINE"):
+            style = dict(finish=finish, radius=60, strength=72, tint="DARK")
+            custom = dict(original, boxStyle=style)
+            self.assertEqual(look.normalize_look(custom, strict=True)["boxStyle"], style)
+            self.assertNotEqual(look.look_hash(original), look.look_hash(custom))
+        for bad in (None, {"radius": 101}, {"strength": False}, {"tint": "?"}, {"finish": "?"}):
+            with self.assertRaises(ValueError):
+                look.normalize_look({"boxStyle": bad}, strict=True)
+
     def test_only_black_wordmarks_are_whitened(self):
         image = engine.Image.new("RGBA", (10, 10), "#090909")
         self.assertTrue(engine.black_wordmark(image))
@@ -91,7 +105,7 @@ class LookTests(unittest.TestCase):
                  for color in ("red", "blue", "green")]
         def render(rows, first, divider=True, order=("imdb",)):
             image = engine.Image.new("RGB", (3840, 480))
-            with patch.object(engine, "_frosted_box", wraps=engine._frosted_box) as boxes:
+            with patch.object(engine, "_badge_box", wraps=engine._badge_box) as boxes:
                 end, height = engine.draw_ratings(image, 230, 100, {"imdb": "8.0"}, None, order,
                                                   release_rows=rows, services_first=first, divider=divider)
             return image, end, [call.args[1] for call in boxes.call_args_list]
@@ -195,6 +209,32 @@ class LookTests(unittest.TestCase):
         self.assertLess(small, large)
         self.assertEqual(image, render(False, 130)[1])
 
+    def test_box_finishes_and_corners(self):
+        image = engine.Image.new("RGB", (800, 550), (80, 80, 80))
+        def box(finish, **options):
+            style = dict(look.DEFAULT_BOX_STYLE, finish=finish, **options)
+            return engine._badge_box(image, 220, 190, 300, 1, style)
+        centers = []
+        for finish in ("FROSTED", "GLASS", "CLEAR", "LIQUID", "OUTLINE"):
+            layer, mask = box(finish, radius=100)
+            self.assertEqual(mask.getpixel((10, 10)), 0)
+            self.assertEqual(mask.getpixel((150, 0)), 255)
+            dark, square = box(finish, radius=0, tint="DARK")
+            self.assertEqual(square.getpixel((0, 0)), 255)
+            self.assertEqual(box(finish, strength=0)[0], image.crop((220, 190, 520, 347)))
+            centers.append(layer.getpixel((150, 100))[0])
+            if finish == "OUTLINE":
+                self.assertEqual(centers[-1], 80)
+                self.assertLess(dark.getpixel((150, 1))[0], 80)
+                self.assertGreater(layer.getpixel((150, 1))[0], 80)
+            else:
+                self.assertLess(dark.getpixel((150, 100))[0], 80)
+        self.assertEqual(len(set(centers)), 5)
+        engine.ImageDraw.Draw(image).rectangle((220, 203, 519, 220), fill="red")
+        liquid, _ = box("LIQUID", strength=100)
+        self.assertGreater(liquid.getpixel((150, 4))[0], liquid.getpixel((150, 4))[1])
+        self.assertEqual(*box("CLEAR")[0].getpixel((150, 4))[:2])
+
     def test_logo_bands_and_frosted_box_size(self):
         self.assertEqual(engine.rt_logo("59%", None), "rt-rotten")
         self.assertEqual(engine.rt_logo(None, "60%"), "rt-hot")
@@ -270,10 +310,12 @@ class LookTests(unittest.TestCase):
                  patch.object(access, "enabled", False):
                 client = app.app.test_client()
                 self.assertTrue(client.get("/api/status").get_json()["supportsLook"])
+                self.assertTrue(client.get("/api/status").get_json()["supportsBoxStyle"])
                 self.assertEqual(client.get("/api/look").get_json(), look.DEFAULT_LOOK)
                 update = {
                     "backdropScale": 0.7, "grain": 20, "gradient": 150,
                     "ratingLabels": False, "ratingLabelSize": 115,
+                    "boxStyle": {"finish": "LIQUID", "strength": 70, "radius": 40, "tint": "DARK"},
                     "ratings": {"movie": ["letterboxd", "imdb"], "tv": ["trakt", "imdb"]},
                 }
                 response = client.put("/api/look", json=update)

@@ -114,7 +114,8 @@ internal class Renderer(private val context: Context) {
         }
     }
 
-    private fun details(canvas: Canvas, film: Film, rows: List<Badge>, strip: Bitmap?, look: Look): Float {
+    private fun details(canvas: Canvas, film: Film, rows: List<Badge>, target: Bitmap, look: Look,
+                        closeUp: Boolean = false): Float {
         val meta = text(light, 60)
         var x = left
         fun segment(value: String, face: Typeface = light) {
@@ -122,13 +123,13 @@ internal class Renderer(private val context: Context) {
             canvas.drawText(value, x, 756f, meta)
             x += meta.measureText(value)
         }
-        if (film.director.isNotBlank()) {
+        if (!closeUp && film.director.isNotBlank()) {
             segment(if (film.movie) "Director : " else "Creator : ")
             segment(film.director, italic)
             segment(" • ")
         }
-        segment(listOf(film.year, film.duration).filter { it.isNotBlank() }.joinToString(" • "))
-        if (strip == null) return 813f
+        if (!closeUp) segment(listOf(film.year, film.duration).filter { it.isNotBlank() }.joinToString(" • "))
+        if (rows.isEmpty()) return 813f
         val (providers, badges) = rows.partition { it.icon == "provider" }
         val options = look.availability
         val logos = providers.take(options.limit).mapNotNull { badge ->
@@ -159,31 +160,18 @@ internal class Renderer(private val context: Context) {
             else -> gap
         }
         val naturalWidth = widths.sum() + gap * (badges.size - 1).coerceAtLeast(0) + serviceWidth + between
-        val requested = look.ratingSize / 100f
+        val requested = if (closeUp) 4.5f else look.ratingSize / 100f
         val scale = min(requested, (Backdrop.WIDTH - 2 * left) / naturalWidth)
         score.textSize *= scale
         label.textSize *= scale
-        val panel = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            shader = BitmapShader(strip, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                setLocalMatrix(Matrix().apply {
-                    setScale(Backdrop.WIDTH.toFloat() / strip.width, 360f / strip.height)
-                    postTranslate(0f, 704f)
-                })
-            }
-        }
-        val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26ffffff }
-        fun glass(width: Float) {
-            val bounds = RectF(x, 813f, x + width, 813f + 157f * scale)
-            val radius = 20f * scale
-            canvas.drawRoundRect(bounds, radius, radius, panel)
-            canvas.drawRoundRect(bounds, radius, radius, tint)
-        }
+        val y = if (closeUp) (Backdrop.HEIGHT - 157f * scale) / 2 else 813f
+        val glass = BadgeGlass(target, look.boxStyle, scale, y, closeUp)
         fun services() {
             if (logos.isEmpty()) return
-            glass(serviceWidth * scale)
+            glass.draw(canvas, x, serviceWidth * scale)
             val tile = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val size = 104f * scale
-            val top = 813f + 26.5f * scale
+            val top = y + 26.5f * scale
             for ((i, logo) in logos.withIndex()) {
                 val start = x + (27f + i * 124f) * scale
                 val factor = size / min(logo.width, logo.height)
@@ -208,11 +196,11 @@ internal class Renderer(private val context: Context) {
                     strokeWidth = 3f * scale
                     strokeCap = Paint.Cap.ROUND
                 }
-                canvas.drawLine(center, 813f + 28f * scale, center, 813f + 129f * scale, stroke)
+                canvas.drawLine(center, y + 28f * scale, center, y + 129f * scale, stroke)
             }
             x += between * scale
         }
-        x = left
+        x = if (closeUp) (Backdrop.WIDTH - naturalWidth * scale) / 2 else left
         if (options.servicesFirst) {
             services()
             separate()
@@ -221,32 +209,33 @@ internal class Renderer(private val context: Context) {
             if (index > 0) x += gap * scale
             val image = if (ratings) icon(badge.logo) else null
             val width = widths[index] * scale
-            glass(width)
+            glass.draw(canvas, x, width)
             if (!ratings && image == null) {
                 canvas.save()
-                canvas.translate(x + (if (compact) 58f else 78.5f) * scale, 813f + 78.5f * scale)
+                canvas.translate(x + (if (compact) 58f else 78.5f) * scale, y + 78.5f * scale)
                 canvas.scale(scale, scale)
                 releaseIcon(canvas, badge.icon, 0f, 0f)
                 canvas.restore()
             } else if (image != null) {
                 val factor = (if (compact) 34f else 40.5f) * scale / maxOf(image.width, image.height)
                 val cx = x + (if (compact) 58f else 78.5f) * scale
-                val cy = 813f + 78.5f * scale
+                val cy = y + 78.5f * scale
                 val dx = image.width * factor
                 val dy = image.height * factor
                 canvas.drawBitmap(image, null, RectF(cx - dx, cy - dy, cx + dx, cy + dy), imagePaint)
                 image.recycle()
             }
             val baseline = if (showNames && badge.label.isNotEmpty()) 77f - offset else 100.5f
-            canvas.drawText(badge.value, x + inset * scale, 813f + baseline * scale, score)
-            if (showNames) canvas.drawText(badge.label, x + inset * scale, 813f + (129f + offset) * scale, label)
+            canvas.drawText(badge.value, x + inset * scale, y + baseline * scale, score)
+            if (showNames) canvas.drawText(badge.label, x + inset * scale, y + (129f + offset) * scale, label)
             x += width
         }
         if (!options.servicesFirst) {
             separate()
             services()
         }
-        return 813f + 157f * scale + 41f
+        glass.recycle()
+        return y + 157f * scale + 41f
     }
 
     private fun lines(value: String, limit: Int): List<String> {
@@ -323,8 +312,7 @@ internal class Renderer(private val context: Context) {
                 left, 650f, face)
         }
         val badges = look.orderBadges(film.movie, film.badges)
-        val strip = if (badges.isEmpty()) null else Backdrop.frostedStrip(result)
-        val top = try { details(canvas, film, badges, strip, look) } finally { strip?.recycle() }
+        val top = details(canvas, film, badges, result, look)
         synopsis(canvas, film, top)
     }
 
@@ -336,10 +324,15 @@ internal class Renderer(private val context: Context) {
         return Preview(film, art, film.logo?.let { runCatching { catalog.artwork(it) }.getOrNull() })
     }
 
-    fun preview(input: Preview, theme: Theme, look: Look): Bitmap {
+    fun preview(input: Preview, theme: Theme, look: Look, closeUp: Boolean = false): Bitmap {
         val result = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
         Backdrop.draw(result, input.art, theme, look)
-        foreground(result, input.film, input.logo, look)
+        if (closeUp) {
+            val canvas = Canvas(result)
+            canvas.scale(result.width.toFloat() / Backdrop.WIDTH, result.height.toFloat() / Backdrop.HEIGHT)
+            val rows = look.orderBadges(input.film.movie, input.film.badges).ifEmpty { input.film.badges }
+            details(canvas, input.film, rows.take(2), result, look, true)
+        } else foreground(result, input.film, input.logo, look)
         return result
     }
 

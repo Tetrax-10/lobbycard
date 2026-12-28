@@ -579,7 +579,6 @@ _icon_cache = {}
 BADGE_H = 157
 BADGE_PAD = 40
 BADGE_GAP = 32
-BADGE_R = 20
 ICON_W = 130
 BADGE_MARGIN_V = 30
 
@@ -668,25 +667,79 @@ def _provider_logo(path):
     return None
 
 
-def _frosted_box(canvas, x, y, width, scale):
+def _liquid_glass(layer, radius, strength):
+    """Refract only the artwork at the curved rim, before adding type and logos."""
+    w, h = layer.size
+    y, x = np.ogrid[:h, :w]
+    dx = x.astype(np.float32) + .5 - w / 2
+    dy = y.astype(np.float32) + .5 - h / 2
+    # Distance and outward normal of the nearest rounded-rectangle edge.
+    qx = np.abs(dx) - (w / 2 - radius)
+    qy = np.abs(dy) - (h / 2 - radius)
+    arc = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0))
+    depth = np.maximum(0, radius - arc - np.minimum(np.maximum(qx, qy), 0))
+    length = np.maximum(arc, 1e-5)
+    nx = np.sign(dx) * np.where(arc > 0, np.maximum(qx, 0) / length, qx > qy)
+    ny = np.sign(dy) * np.where(arc > 0, np.maximum(qy, 0) / length, qy >= qx)
+    bevel = np.maximum(0, 1 - depth / (.21 * h)) ** 2
+    bend = .18 * h * strength * bevel
+    sx = np.clip(x - np.rint(nx * bend).astype(int), 0, w - 1)
+    sy = np.clip(y - np.rint(ny * bend).astype(int), 0, h - 1)
+    pixels = np.asarray(layer)[sy, sx].astype(np.float32)
+    # Opposing highlights along the upper left and lower right rim.
+    light = (.64 * nx + .77 * ny) ** 2
+    rim = np.maximum(0, 1 - depth / (.037 * h))
+    shine = strength * (rim * (.32 + .62 * light) + bevel * .18 * light)
+    pixels += (255 - pixels) * shine[:, :, None]
+    return Image.fromarray(np.clip(pixels + .5, 0, 255).astype(np.uint8))
+
+
+def _badge_box(canvas, x, y, width, scale, style):
     badge_w = round(width * scale)
     height = round(BADGE_H * scale)
-    # Extend the sample past the glass edge so the blur includes nearby artwork.
-    pad = 90
+    finish = style["finish"]
+    strength = style["strength"] / 100
+    dark = style["tint"] == "DARK"
+    # Keep the original 20 px corners at the default setting, including resized rows.
+    radius = 20 * scale if style["radius"] == 25 else BADGE_H * scale * style["radius"] / 200
+    radius = min(height // 2, round(radius))
+    blur = {"FROSTED": 60, "GLASS": 20}.get(finish, 0) * strength
+    pad = round(3 * blur)
     sample = canvas.crop((x-pad, y-pad, x+badge_w+pad, y+height+pad))
-    badge_layer = sample.filter(ImageFilter.GaussianBlur(30)).crop(
-        (pad, pad, pad+badge_w, pad+height)
-    ).convert("RGB")
+    if blur:
+        sample = sample.filter(ImageFilter.GaussianBlur(blur)).crop((pad, pad, pad+badge_w, pad+height))
+    layer = sample.convert("RGB")
     bounds = (0, 0, badge_w-1, height-1)
-    mask = Image.new("L", badge_layer.size)
-    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=round(BADGE_R * scale), fill=255)
-    glass = ImageDraw.Draw(badge_layer, "RGBA")
-    glass.rectangle(bounds, fill=(255, 255, 255, 38))
-    return badge_layer, mask
+    mask = Image.new("L", layer.size)
+    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=radius, fill=255)
+    if not strength:
+        return layer, mask
+    tint = (0, 0, 0) if dark else (255, 255, 255)
+    glass = ImageDraw.Draw(layer, "RGBA")
+    if finish == "OUTLINE":
+        glass.rounded_rectangle(bounds, radius=radius, outline=(*tint, round(255 * strength)),
+                                width=max(1, round(4 * scale)))
+        return layer, mask
+    opacity = {"FROSTED": 76, "GLASS": 54, "CLEAR": 24, "LIQUID": 44}[finish]
+    glass.rectangle(bounds, fill=(*tint, round(opacity * strength * (2 if dark else 1))))
+    if finish == "FROSTED":
+        return layer, mask
+    if finish == "LIQUID":
+        layer = _liquid_glass(layer, radius, strength)
+        glass = ImageDraw.Draw(layer, "RGBA")
+    # The reflection fades out above the score, leaving the center transparent.
+    peak = {"GLASS": 72, "CLEAR": 24, "LIQUID": 50}[finish]
+    for row in range(round(height * .52)):
+        alpha = round(peak * strength * (1 - row / (height * .52)))
+        glass.line((0, row, badge_w - 1, row), fill=(255, 255, 255, alpha))
+    if finish != "LIQUID":
+        glass.rounded_rectangle(bounds, radius=radius, outline=(255, 255, 255, round(140 * strength)),
+                                width=max(1, round(2 * scale)))
+    return layer, mask
 
 
-def _service_box(canvas, x, y, logos, width, scale):
-    layer, mask = _frosted_box(canvas, x, y, width, scale)
+def _service_box(canvas, x, y, logos, width, scale, style):
+    layer, mask = _badge_box(canvas, x, y, width, scale, style)
     side = round(104 * scale)
     tile_mask = Image.new("L", (side * 4, side * 4))
     ImageDraw.Draw(tile_mask).rounded_rectangle((0, 0, side*4-1, side*4-1), radius=round(76 * scale), fill=255)
@@ -701,11 +754,11 @@ def _service_box(canvas, x, y, logos, width, scale):
     return x + layer.width
 
 
-def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size):
+def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size, style):
     f_score = font("medium", round(60 * scale))
     icon_img = _load_icon(logo) if isinstance(logo, str) else logo
     tx = round((115 if compact else 165) * scale)
-    badge_layer, mask = _frosted_box(canvas, x, y, width, scale)
+    badge_layer, mask = _badge_box(canvas, x, y, width, scale, style)
     badge_w, height = badge_layer.size
     bd = ImageDraw.Draw(badge_layer)
     if icon_img:
@@ -769,7 +822,8 @@ def _rating_values(ratings, tmdb_rating):
 
 def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
                  rating_labels=True, rating_label_size=100, release_rows=None, services_first=False,
-                 divider=True):
+                 divider=True, box_style=None):
+    style = looks.normalize_box_style(box_style)
     logos = [row[3] for row in release_rows or [] if row[0] == "provider" and row[3] is not None]
     rows = [row for row in release_rows or [] if row[0] != "provider"]
     values = _rating_values(ratings, tmdb_rating)
@@ -810,13 +864,13 @@ def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
         return start + round(between * scale)
 
     if logos and services_first:
-        x = separate(_service_box(canvas, x, y, logos, service_width, scale))
+        x = separate(_service_box(canvas, x, y, logos, service_width, scale, style))
     for i, badge in enumerate(badges):
         if i:
             x += round(gap * scale)
-        x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size)
+        x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size, style)
     if logos and not services_first:
-        x = _service_box(canvas, separate(x), y, logos, service_width, scale)
+        x = _service_box(canvas, separate(x), y, logos, service_width, scale, style)
     return x, round(BADGE_H * scale)
 
 
@@ -969,7 +1023,8 @@ def render_on_canvas(
     order = looks.visible_ratings(style["ratings"], is_movie, _rating_values(ratings, tmdb_rating))
     _, height = draw_ratings(canvas, LEFT, BADGE_Y, ratings, tmdb_rating, order, style["ratingSize"],
                              style["ratingLabels"], style["ratingLabelSize"], release_rows,
-                             style["availability"]["servicesFirst"], style["availability"]["divider"])
+                             style["availability"]["servicesFirst"], style["availability"]["divider"],
+                             style["boxStyle"])
     TAG_BOTTOM += height - BADGE_H if height else -(BADGE_H + 41)
     # ── TAGLINE ──────────────────────────────────────────────────────
     max_tag_w = int(CANVAS_W * 0.45)

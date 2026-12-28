@@ -38,19 +38,20 @@ internal object Backdrop {
     }
 
     // Sample only the badge strip, with padding for blur beyond the card edges.
-    fun frostedStrip(target: Bitmap): Bitmap {
-        val w = 512
-        val h = 48
+    fun frostedStrip(target: Bitmap, top: Float, height: Float, strength: Float): Bitmap {
+        val w = if (strength >= 20f) 512 else 960
+        val h = (height * w / WIDTH).roundToInt()
+        val radius = (strength * w / WIDTH).roundToInt().coerceAtLeast(1)
         val strip = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val scale = target.width / WIDTH.toFloat()
-        Canvas(strip).drawBitmap(target, Rect(0, (704 * scale).toInt(), target.width,
-            (1064 * scale).toInt()), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+        Canvas(strip).drawBitmap(target, Rect(0, (top * scale).roundToInt(), target.width,
+            ((top + height) * scale).roundToInt()), Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
         val pixels = IntArray(w * h)
         strip.getPixels(pixels, 0, w, 0, 0, w, h)
         val output = IntArray(pixels.size) { Color.BLACK }
         for (bits in intArrayOf(16, 8, 0)) {
             val channel = IntArray(pixels.size) { ((pixels[it] ushr bits) and 255) * 256 }
-            blur(channel, w, h, 4)
+            blur(channel, w, h, radius)
             for (i in pixels.indices) output[i] = output[i] or ((channel[i] shr 8) shl bits)
         }
         strip.setPixels(output, 0, w, 0, 0, w, h)

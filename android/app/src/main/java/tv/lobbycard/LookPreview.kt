@@ -34,7 +34,7 @@ internal class LookPreview(
                 Badge("rogerebert", "Roger Ebert", "3.5"), Badge("myanimelist", "MyAnimeList", "8.7"),
                 Badge("score", Look.RATING_LABELS.getValue("score"), "8.2"))), scenery)
 
-    enum class Example { RELEASE, STREAMING, FALLBACK }
+    enum class Example { RELEASE, STREAMING, FALLBACK, BOXES }
     private var example: Example? = null
     private val serviceLogos by lazy {
         listOf("apple", "plex", "prime", "disney", "netflix").associate { name ->
@@ -112,6 +112,7 @@ internal class LookPreview(
         val kind = example
         val title = current.takeIf { movie == null }
         val description = when {
+            kind == Example.BOXES -> "Sample ratings · Close-up · ${settings.boxStyle.finish.title}"
             kind == Example.FALLBACK -> "Sample ${if (movie == true) "movie" else "TV show"} · Missing ratings"
             kind == Example.RELEASE -> "Upcoming movie · ${settings.availability.countryName} · Sample"
             kind == Example.STREAMING -> "Sample · ${settings.availability.countryName} · JustWatch via TMDB"
@@ -124,11 +125,12 @@ internal class LookPreview(
             if (closed || version != revision) return@execute
             val bitmap = runCatching {
                 val input = when (kind) {
+                    Example.BOXES -> sample(movie == true)
                     Example.FALLBACK -> fallbackSample(movie == true, settings)
                     null -> title ?: sample(movie ?: true)
                     else -> availabilitySample(kind, settings)
                 }
-                renderer.preview(input, theme, settings)
+                renderer.preview(input, theme, settings, closeUp = kind == Example.BOXES)
             }
                 .onFailure { Log.w("Lobbycard", "Look preview failed: ${it.javaClass.simpleName}") }.getOrNull()
             activity.runOnUiThread {

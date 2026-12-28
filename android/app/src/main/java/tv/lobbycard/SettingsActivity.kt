@@ -2047,14 +2047,23 @@ class SettingsActivity : Activity() {
             row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
             dialog.panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
         }
-        feature(R.drawable.countdown, "Count down to release day",
-            "Find cinema dates, digital releases and TV premieres by region.")
-        feature(R.drawable.mode, "Where to watch",
-            "Group service logos before or after ratings, one per service.")
-        feature(R.drawable.star, "Choose backup ratings",
-            "Set separate minimums for movies and TV. Pick which providers can fill missing spots in Customize look → Rating fallback.")
-        feature(R.drawable.wallpaper, "Clearer artwork and scores",
-            "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
+        if (BuildConfig.VERSION_NAME == "1.2.1") {
+            feature(R.drawable.countdown, "Count down to release day",
+                "Find cinema dates, digital releases and TV premieres by region.")
+            feature(R.drawable.mode, "Where to watch",
+                "Group service logos before or after ratings, one per service.")
+            feature(R.drawable.star, "Choose backup ratings",
+                "Set separate minimums for movies and TV. Pick which providers can fill missing spots in Customize look → Rating fallback.")
+            feature(R.drawable.wallpaper, "Clearer artwork and scores",
+                "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
+        } else {
+            feature(R.drawable.star, "Style your rating boxes",
+                "Choose frosted, regular, clear or liquid glass, or keep just the outline. Release dates and streaming logos match.")
+            feature(R.drawable.mode, "Adjust the glass",
+                "Round the corners, set the effect strength and choose a bright or dark tint.")
+            feature(R.drawable.wallpaper, "Preview the details",
+                "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
+        }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
         dialog.pin(done, 48, 12)
         dialog.open(done, 588)
@@ -2459,7 +2468,7 @@ class SettingsActivity : Activity() {
     }
 
     private enum class LookPage(val title: String) {
-        BACKDROP("Backdrop"), BOXES("Rating boxes"), MOVIES("Movie ratings"), TV("TV ratings"),
+        BACKDROP("Backdrop"), BOXES("Rating boxes"), SIZES("Size & labels"), MOVIES("Movie ratings"), TV("TV ratings"),
         FALLBACK("Rating fallback"), RELEASE("Availability"), STREAMING("Where to watch")
     }
 
@@ -2509,10 +2518,13 @@ class SettingsActivity : Activity() {
             view.setOnFocusChangeListener { _, focused -> if (focused) hint.text = navHint(text) }
         }
         var fallbackMovie = true
+        var closeUp = true
         fun refreshPreview() {
             val movie = when (category.choice) {
                 LookPage.BACKDROP -> null
-                LookPage.BOXES -> draft.movieRatings.isNotEmpty()
+                LookPage.BOXES -> return preview.update(draft, draft.movieRatings.isNotEmpty(),
+                    if (closeUp) LookPreview.Example.BOXES else null)
+                LookPage.SIZES -> draft.movieRatings.isNotEmpty()
                 LookPage.MOVIES -> true
                 LookPage.TV -> false
                 LookPage.FALLBACK -> return preview.update(draft, fallbackMovie, LookPreview.Example.FALLBACK)
@@ -2545,6 +2557,48 @@ class SettingsActivity : Activity() {
                     }
                 } else controls.put(label("Grain is available in COLOR.", 13, muted), 48, 2)
             } else if (section == LookPage.BOXES) {
+                val finish = ChoiceRow(this, "Finish", BoxFinish.entries, draft.boxStyle.finish) { it.title }
+                controls.put(finish, 48, 2)
+                fun finishHint() = navHint("← →  " + when (finish.choice) {
+                    BoxFinish.FROSTED -> "Blur the artwork behind ratings, release dates and service logos."
+                    BoxFinish.GLASS -> "Soften the background and add a fine reflective edge."
+                    BoxFinish.CLEAR -> "Keep artwork sharp beneath a light tint and a subtle reflection."
+                    BoxFinish.LIQUID -> "Bend the artwork at the edges and catch light along the rim."
+                    BoxFinish.OUTLINE -> "Draw a border and leave the inside fully transparent."
+                })
+                finish.setOnFocusChangeListener { _, focused -> if (focused) hint.text = finishHint() }
+                finish.changed = {
+                    draft = draft.copy(boxStyle = draft.boxStyle.copy(finish = finish.choice))
+                    hint.text = finishHint()
+                    refreshPreview()
+                }
+                slider("Corner radius", 0..100, draft.boxStyle.radius, "%",
+                    "Use 0% for square corners or 100% for fully rounded ends.") {
+                    draft.copy(boxStyle = draft.boxStyle.copy(radius = it))
+                }
+                slider("Strength", 0..100, draft.boxStyle.strength, "%",
+                    "Adjust the glass effect or border opacity. At 0% only the content remains.") {
+                    draft.copy(boxStyle = draft.boxStyle.copy(strength = it))
+                }
+                val tint = ChoiceRow(this, "Tint", listOf(false, true), draft.boxStyle.dark) {
+                    if (it) "Dark" else "Bright"
+                }
+                controls.put(tint, 48, 2)
+                help(tint, "← →  Lighten or darken the glass or outline. Scores and logos keep their colors.")
+                tint.changed = {
+                    draft = draft.copy(boxStyle = draft.boxStyle.copy(dark = tint.choice))
+                    refreshPreview()
+                }
+                val zoom = ChoiceRow(this, "Preview", listOf(true, false), closeUp) {
+                    if (it) "Close-up" else "Wallpaper"
+                }
+                controls.put(zoom, 48, 2)
+                help(zoom, "← →  Inspect two sample ratings or see the full wallpaper. Zoom only affects the preview.")
+                zoom.changed = {
+                    closeUp = zoom.choice
+                    refreshPreview()
+                }
+            } else if (section == LookPage.SIZES) {
                 slider("Box size", Look.RATING_SIZES, draft.ratingSize, "%",
                     "Resize rating boxes for movies and TV. Long rows shrink to fit.") { draft.copy(ratingSize = it) }
                 val names = ChoiceRow(this, "Provider names", listOf(true, false), draft.ratingLabels) {

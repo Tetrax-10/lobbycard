@@ -30,6 +30,7 @@ BACKDROP_SCALE_MIN, BACKDROP_SCALE_MAX = 0.66, 1.00
 GRAIN_MIN, GRAIN_MAX = 0, 25
 RATING_SIZE_MIN, RATING_SIZE_MAX = 70, 130
 GRADIENT_MIN, GRADIENT_MAX = 0, 200
+DEFAULT_BOX_STYLE = dict(finish="FROSTED", radius=25, strength=50, tint="BRIGHT")
 
 DEFAULT_LOOK = {
     "backdropScale": 0.90,
@@ -38,6 +39,7 @@ DEFAULT_LOOK = {
     "ratingSize": 100,
     "ratingLabels": True,
     "ratingLabelSize": 100,
+    "boxStyle": DEFAULT_BOX_STYLE.copy(),
     "availability": availability.DEFAULT.copy(),
     "ratings": {
         "movie": ["imdb", "letterboxd", "rt"],
@@ -76,6 +78,28 @@ def _rating_list(value, key, default, strict=False):
     for item in value:
         if isinstance(item, str) and item in RATING_KEYS and item not in out:
             out.append(item)
+    return out
+
+
+def normalize_box_style(data, strict=False):
+    out = DEFAULT_BOX_STYLE.copy()
+    if not isinstance(data, dict):
+        if strict:
+            raise ValueError("boxStyle must be an object")
+        return out
+    for key, choices in (("finish", ("FROSTED", "GLASS", "CLEAR", "LIQUID", "OUTLINE")),
+                         ("tint", ("BRIGHT", "DARK"))):
+        value = data.get(key, out[key])
+        if value in choices:
+            out[key] = value
+        elif strict:
+            raise ValueError(f"Invalid boxStyle.{key}")
+    for key in ("radius", "strength"):
+        value = data.get(key, out[key])
+        if type(value) is int and (not strict or 0 <= value <= 100):
+            out[key] = max(0, min(100, value))
+        elif strict:
+            raise ValueError(f"boxStyle.{key} must be an integer from 0 to 100")
     return out
 
 
@@ -120,6 +144,7 @@ def normalize_look(data=None, strict=False):
             raise ValueError("ratingLabels must be a boolean")
         labels = DEFAULT_LOOK["ratingLabels"]
     out["ratingLabels"] = labels
+    out["boxStyle"] = normalize_box_style(data.get("boxStyle", {}), strict)
     out["availability"] = availability.normalize(data.get("availability", {}), strict)
     fallback = ratings.get("fallback", False)
     if strict and not isinstance(fallback, bool):
@@ -210,5 +235,7 @@ def look_hash(look):
     normalized = normalize_look(look)
     if normalized == DEFAULT_LOOK:
         return ""
+    if normalized["boxStyle"] == DEFAULT_BOX_STYLE:
+        del normalized["boxStyle"]  # Preserve existing custom-look cache keys.
     payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
     return "look:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

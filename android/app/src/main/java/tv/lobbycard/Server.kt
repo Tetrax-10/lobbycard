@@ -166,6 +166,9 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
             throw IOException("Update the server for custom looks, or reset Look to defaults.")
         }
         val availability = capabilities.optBoolean("supportsAvailability")
+        if (look.boxStyle != BoxStyle() && !capabilities.optBoolean("supportsBoxStyle")) {
+            throw IOException("Update the Lobbycard server for custom box styles.")
+        }
         if (availability && look.availability.providers && !capabilities.optBoolean("supportsServiceBox")) {
             throw IOException("Update the server for grouped service logos, or disable Streaming and Rent & buy.")
         }

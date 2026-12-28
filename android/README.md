@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.2.1** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.2.2** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.2.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.1/lobbycard-1.2.1.apk)
+Download the signed universal [lobbycard-1.2.2.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.2.2/lobbycard-1.2.2.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.2.1.apk
+adb install -r lobbycard-1.2.2.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.2.1 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.2.2 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -126,13 +126,22 @@ lists from the selected service, artwork and ratings. It renders directly at the
 chosen resolution. COLOR includes fine grain in the blurred background, with softer
 monochrome grain in 1080p; DARK keeps a black background.
 
+Open **Customize look → Rating boxes** to
+choose Frosted glass, Glass, Clear glass, Liquid glass or Clear + stroke.
+Corner radius runs from square (0%) to fully rounded (100%). Strength
+adjusts the finish or outline opacity. Tint can be Bright or Dark. These
+settings also apply to release dates and the streaming box. Switch Preview
+between Close-up and Wallpaper to check the result. **Size & labels**
+controls the box size, provider names and text size. Save and regenerate
+to apply. Server mode needs server 1.2.2 or later for custom finishes.
+
 Under **Customize look → Availability**, press OK on **Region** and select
 a country, or press Left to search by name or country code. Auto uses the TV
 region and falls back to the United States. Dates and countdowns refresh
 on the next Projectivy wallpaper request after midnight.
 
 Under **Customize look → Where to watch**, choose up to five service logos
-in a single frosted box. **Position** puts the box before or after the ratings.
+in a single box. **Position** puts the box before or after the ratings.
 **Divider** adds a subtle line when both groups are present. **Streaming**
 includes subscription, free and ad-supported services. **Rent & buy** adds
 purchase and rental services to the same box, without separate labels.

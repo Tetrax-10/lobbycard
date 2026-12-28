@@ -5,6 +5,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
+internal enum class BoxFinish(val title: String) {
+    FROSTED("Frosted glass"), GLASS("Glass"), CLEAR("Clear glass"),
+    LIQUID("Liquid glass"), OUTLINE("Clear + stroke")
+}
+
+internal data class BoxStyle(
+    val finish: BoxFinish = BoxFinish.FROSTED,
+    val radius: Int = 25,
+    val strength: Int = 50,
+    val dark: Boolean = false,
+) {
+    fun normalized() = copy(radius = radius.coerceIn(0, 100), strength = strength.coerceIn(0, 100))
+    fun toJson() = JSONObject().put("finish", finish.name).put("radius", radius)
+        .put("strength", strength).put("tint", if (dark) "DARK" else "BRIGHT")
+
+    companion object {
+        fun parse(obj: JSONObject?) = if (obj == null) BoxStyle() else BoxStyle(
+            finish = BoxFinish.entries.find { it.name == obj.optString("finish") } ?: BoxFinish.FROSTED,
+            radius = obj.optInt("radius", 25), strength = obj.optInt("strength", 50),
+            dark = obj.optString("tint") == "DARK",
+        ).normalized()
+    }
+}
+
 /** Custom wallpaper look. Defaults reproduce the original Lobbycard design. */
 internal data class Look(
     val backdropScale: Float = DEFAULT_BACKDROP_SCALE,
@@ -22,6 +46,7 @@ internal data class Look(
     val movieMinimum: Int = 3,
     val tvMinimum: Int = 3,
     val backups: List<String> = DEFAULT_BACKUPS,
+    val boxStyle: BoxStyle = BoxStyle(),
 ) {
     fun ratings(movie: Boolean): List<String> = if (movie) movieRatings else tvRatings
 
@@ -84,6 +109,7 @@ internal data class Look(
         .put("ratingSize", ratingSize)
         .put("ratingLabels", ratingLabels)
         .put("ratingLabelSize", ratingLabelSize)
+        .apply { if (boxStyle != BoxStyle()) put("boxStyle", boxStyle.toJson()) }
         .put("availability", availability.toJson())
         .put("ratings", JSONObject()
             .put("movie", JSONArray(movieRatings))
@@ -155,6 +181,7 @@ internal data class Look(
                 gradient = look.gradient.coerceIn(MIN_GRADIENT, MAX_GRADIENT),
                 ratingSize = look.ratingSize.coerceIn(RATING_SIZES),
                 ratingLabelSize = look.ratingLabelSize.coerceIn(RATING_SIZES),
+                boxStyle = look.boxStyle.normalized(),
                 movieRatings = order(true), tvRatings = order(false),
                 movieMinimum = look.movieMinimum.coerceIn(0, 10),
                 tvMinimum = look.tvMinimum.coerceIn(0, 10),
@@ -183,6 +210,7 @@ internal data class Look(
                 ratingSize = obj.optInt("ratingSize", 100),
                 ratingLabels = obj.optBoolean("ratingLabels", true),
                 ratingLabelSize = obj.optInt("ratingLabelSize", 100),
+                boxStyle = BoxStyle.parse(obj.optJSONObject("boxStyle")),
                 availability = Availability.parse(obj.optJSONObject("availability")),
                 gradient = if (gradient.isFinite()) gradient.roundToInt() else DEFAULT_GRADIENT,
                 movieRatings = keys("movie", DEFAULT_MOVIE_RATINGS),

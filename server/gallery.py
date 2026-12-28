@@ -547,6 +547,7 @@ def api_status():
         "supportsLook": True,
         "supportsAvailability": True,
         "supportsServiceBox": True,
+        "supportsBoxStyle": True,
         "supportsRatingFallback": True,
         "wallpapers": len({name for name, _ in files}),
         "bytes": sum(size for _, size in files),
