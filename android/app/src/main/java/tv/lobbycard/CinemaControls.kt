@@ -12,7 +12,6 @@ import android.graphics.ColorFilter
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -546,18 +545,6 @@ internal class CinemaColumn(context: Context) : LinearLayout(context) {
 
 }
 
-/** Lift a focused control slightly so focus is clear even without relying on colour alone. */
-internal fun focusScale(view: View, focused: Boolean, scale: Float = 1.02f) {
-    val target = if (focused) scale else 1f
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) {
-        view.scaleX = target
-        view.scaleY = target
-        return
-    }
-    view.animate().scaleX(target).scaleY(target).setDuration(110)
-        .setInterpolator(DecelerateInterpolator()).start()
-}
-
 /** A focusable settings row: leading icon, title, trailing value, optional blue dot and chevron. */
 internal class SettingRow(context: Context) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
@@ -671,11 +658,6 @@ internal class SettingRow(context: Context) : LinearLayout(context) {
         alpha = if (enabled) 1f else 0.38f
         isFocusable = enabled
         isClickable = enabled
-    }
-
-    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
-        super.onFocusChanged(focused, direction, previouslyFocusedRect)
-        focusScale(this, focused)
     }
 
     override fun drawableStateChanged() {

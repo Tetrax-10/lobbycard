@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal enum class Resolution(val label: String, val width: Int, val height: Int) {
     UHD("4K", 3840, 2160), HD("1080p", 1920, 1080)
@@ -165,7 +166,14 @@ internal class Renderer(private val context: Context) {
         score.textSize *= scale
         label.textSize *= scale
         val y = if (closeUp) (Backdrop.HEIGHT - 157f * scale) / 2 else 813f
-        val glass = BadgeGlass(target, look.boxStyle, scale, y, closeUp)
+        val startX = if (closeUp) (Backdrop.WIDTH - naturalWidth * scale) / 2 else left
+        val ambient = if (look.boxStyle.finish == BoxFinish.LIQUID && look.boxStyle.strength > 0) {
+            val factor = target.width.toFloat() / Backdrop.WIDTH
+            backdropMean(target, (startX * factor).roundToInt(), (y * factor).roundToInt(),
+                (naturalWidth * scale * factor).roundToInt(),
+                (157f * scale * factor).roundToInt())
+        } else null
+        val glass = BadgeGlass(target, look.boxStyle, scale, y, closeUp, ambient)
         fun services() {
             if (logos.isEmpty()) return
             glass.draw(canvas, x, serviceWidth * scale)
@@ -200,7 +208,7 @@ internal class Renderer(private val context: Context) {
             }
             x += between * scale
         }
-        x = if (closeUp) (Backdrop.WIDTH - naturalWidth * scale) / 2 else left
+        x = startX
         if (options.servicesFirst) {
             services()
             separate()

@@ -268,6 +268,15 @@ class LookTests(unittest.TestCase):
             lifted.append(luma(lens.getpixel((150, 110))) - value / 255)
         self.assertGreater(lifted[0], 0)
         self.assertGreater(lifted[1], lifted[0])
+        # One ambient value gives every badge in a row the same tint regardless of local artwork.
+        style = dict(look.DEFAULT_BOX_STYLE, finish="LIQUID", radius=100, strength=100)
+        alphas = []
+        for value in (208, 32):
+            backdrop = engine.Image.new("RGB", (300, 157), (value, value, value))
+            lens, _ = engine._badge_box(backdrop, 0, 0, 300, 1, style, ambient=0.6)
+            base = luma((value, value, value))
+            alphas.append((luma(lens.getpixel((150, 110))) - base) / (1 - base))
+        self.assertAlmostEqual(alphas[0], alphas[1], delta=0.01)
 
     def test_logo_bands_and_frosted_box_size(self):
         self.assertEqual(engine.rt_logo("59%", None), "rt-rotten")

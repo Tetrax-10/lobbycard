@@ -6,7 +6,7 @@ import kotlin.math.*
 /** One shared blur sample per row. Refraction only reads the pixels inside a badge. */
 internal class BadgeGlass(
     private val target: Bitmap, private val style: BoxStyle, private val scale: Float,
-    private val top: Float, closeUp: Boolean,
+    private val top: Float, closeUp: Boolean, private val ambient: Float? = null,
 ) {
     private val strength = style.strength / 100f
     private val tint = if (style.dark) Color.BLACK else Color.WHITE
@@ -53,7 +53,7 @@ internal class BadgeGlass(
             val pixels = IntArray(w * h)
             target.getPixels(pixels, 0, w, (x * factor).roundToInt(), (top * factor).roundToInt(), w, h)
             val lens = Bitmap.createBitmap(
-                liquidGlass(pixels, w, h, radius * factor, strength, style.dark),
+                liquidGlass(pixels, w, h, radius * factor, strength, style.dark, ambient),
                 w, h, Bitmap.Config.ARGB_8888)
             paint.style = Paint.Style.FILL
             paint.shader = shader(lens, x, top, width, height)
@@ -97,14 +97,16 @@ internal class BadgeGlass(
 
 /** Refract and light the backdrop like a small lens. Keep in step with _liquid_glass on the server. */
 internal fun liquidGlass(pixels: IntArray, w: Int, h: Int, radius: Float, strength: Float,
-                         dark: Boolean): IntArray {
+                         dark: Boolean, ambient: Float? = null): IntArray {
     if (strength == 0f) return pixels.copyOf()
     val bevelHeight = .22f * h
     val sampled = refract(pixels, w, h, radius, strength)
-    var luminance = 0f
-    for (pixel in sampled) luminance += .2126f * ((pixel shr 16) and 255) +
-        .7152f * ((pixel shr 8) and 255) + .0722f * (pixel and 255)
-    val mean = luminance / (w * h * 255f)
+    val mean = ambient ?: run {
+        var luminance = 0f
+        for (pixel in sampled) luminance += .2126f * ((pixel shr 16) and 255) +
+            .7152f * ((pixel shr 8) and 255) + .0722f * (pixel and 255)
+        luminance / (w * h * 255f)
+    }
     val opacity = (44f * strength * if (dark) (.70f + .60f * mean) * 2f else 1.15f - .50f * mean)
     val alpha = opacity.coerceIn(0f, 255f) / 255f
     val tint = if (dark) 0 else 255
@@ -165,6 +167,22 @@ internal fun liquidGlass(pixels: IntArray, w: Int, h: Int, radius: Float, streng
         }
     }
     return sampled
+}
+
+/** Mean luminance of the backdrop behind a whole row, so every box adapts together. */
+internal fun backdropMean(bitmap: Bitmap, left: Int, top: Int, width: Int, height: Int): Float? {
+    if (width <= 0 || height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return null
+    val x = left.coerceIn(0, bitmap.width - 1)
+    val y = top.coerceIn(0, bitmap.height - 1)
+    val w = width.coerceAtMost(bitmap.width - x)
+    val h = height.coerceAtMost(bitmap.height - y)
+    if (w <= 0 || h <= 0) return null
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, x, y, w, h)
+    var luminance = 0f
+    for (pixel in pixels) luminance += .2126f * ((pixel shr 16) and 255) +
+        .7152f * ((pixel shr 8) and 255) + .0722f * (pixel and 255)
+    return luminance / (w * h * 255f)
 }
 
 /** Bend the background inward at the rounded rim and leave the center untouched. */

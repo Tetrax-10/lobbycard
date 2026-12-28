@@ -41,6 +41,18 @@ class LookTest {
         assertTrue(bright.contentEquals(liquidGlass(mid, 300, 157, 78f, 1f, false)))
     }
 
+    @Test fun liquidGlassUsesOneSharedTintForTheWholeRow() {
+        fun luma(pixel: Int) = (.2126f * (pixel shr 16 and 255) +
+            .7152f * (pixel shr 8 and 255) + .0722f * (pixel and 255)) / 255f
+        fun alpha(base: Int, out: Int) = (luma(out) - luma(base)) / (1f - luma(base))
+        val light = IntArray(300 * 157) { 0xffd0d0d0.toInt() }
+        val dark = IntArray(300 * 157) { 0xff202020.toInt() }
+        val ambient = 0.6f
+        val left = liquidGlass(dark, 300, 157, 78f, 1f, false, ambient)[110 * 300 + 150]
+        val right = liquidGlass(light, 300, 157, 78f, 1f, false, ambient)[110 * 300 + 150]
+        assertEquals(alpha(dark[0], left), alpha(light[0], right), 0.004f)
+    }
+
     @Test fun boxStylesPreserveOldProfilesAndTravelToTheServer() {
         val old = Look.parse("""{"ratingSize":120}""")
         assertEquals(BoxStyle(), old.boxStyle)

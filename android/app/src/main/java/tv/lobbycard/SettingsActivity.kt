@@ -2092,13 +2092,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.wallpaper, "Clearer artwork and scores",
                     "Title logos keep their colors. Labels have more room, and Rotten Tomatoes shows only the scores it has.")
             }
-            else -> {
+            "1.2.2" -> {
                 feature(R.drawable.star, "Style your rating boxes",
                     "Choose frosted, regular, clear or liquid glass, or keep just the outline. Release dates and streaming logos match.")
                 feature(R.drawable.mode, "Adjust the glass",
                     "Round the corners, set the effect strength and choose a bright or dark tint.")
                 feature(R.drawable.wallpaper, "Preview the details",
                     "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
+            }
+            else -> {
+                feature(R.drawable.mode, "A clearer Settings screen",
+                    "Mode, Library, Accounts and Appearance now sit in grouped rows with blue dots for unseen changes.")
+                feature(R.drawable.star, "Refined Liquid glass",
+                    "Every box in a row shares one glass tint, so the first badge no longer stands out from the rest.")
+                feature(R.drawable.wallpaper, "Calmer focus",
+                    "Selected rows and buttons highlight in orange without growing past their cards.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -2940,7 +2948,6 @@ class SettingsActivity : Activity() {
 
         val connect = button("Connect & preview").apply {
             Cinema.primary(this)
-            setOnFocusChangeListener { _, focused -> focusScale(this, focused) }
         }
         left.addView(connect, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(10) })
         val status = label("Enter your server’s LAN address or HTTPS URL.", 13, muted).apply {

@@ -667,7 +667,7 @@ def _provider_logo(path):
     return None
 
 
-def _liquid_glass(layer, radius, strength, dark):
+def _liquid_glass(layer, radius, strength, dark, ambient=None):
     """Refract and light the backdrop like a small lens. Keep in step with BadgeGlass.kt."""
     w, h = layer.size
     y, x = np.ogrid[:h, :w]
@@ -688,9 +688,11 @@ def _liquid_glass(layer, radius, strength, dark):
     sx = np.clip(x - np.rint(nx * bend).astype(int), 0, w - 1)
     sy = np.clip(y - np.rint(ny * bend).astype(int), 0, h - 1)
     pixels = np.asarray(layer)[sy, sx].astype(np.float32)
-    # A tinted body adapts to the brightness behind it instead of washing out bright art.
-    luma = (.2126 * pixels[..., 0] + .7152 * pixels[..., 1] + .0722 * pixels[..., 2]) / 255
-    mean = float(luma.mean())
+    # A tinted body adapts to the brightness behind the row instead of varying per box.
+    if ambient is None:
+        luma = (.2126 * pixels[..., 0] + .7152 * pixels[..., 1] + .0722 * pixels[..., 2]) / 255
+        ambient = float(luma.mean())
+    mean = float(ambient)
     opacity = 44 * strength * ((.70 + .60 * mean) * 2 if dark else 1.15 - .50 * mean)
     alpha = min(255, max(0, opacity)) / 255
     tint = np.zeros(3, np.float32) if dark else np.full(3, 255, np.float32)
@@ -714,7 +716,7 @@ def _liquid_glass(layer, radius, strength, dark):
     return Image.fromarray(np.clip(pixels + .5, 0, 255).astype(np.uint8))
 
 
-def _badge_box(canvas, x, y, width, scale, style):
+def _badge_box(canvas, x, y, width, scale, style, ambient=None):
     badge_w = round(width * scale)
     height = round(BADGE_H * scale)
     finish = style["finish"]
@@ -735,7 +737,7 @@ def _badge_box(canvas, x, y, width, scale, style):
     if not strength:
         return layer, mask
     if finish == "LIQUID":
-        layer = _liquid_glass(layer, radius, strength, dark)
+        layer = _liquid_glass(layer, radius, strength, dark, ambient)
         glass = ImageDraw.Draw(layer, "RGBA")
         glass.rounded_rectangle(bounds, radius=radius, outline=(255, 255, 255, round(90 * strength)),
                                 width=max(1, round(1.5 * scale)))
@@ -760,8 +762,8 @@ def _badge_box(canvas, x, y, width, scale, style):
     return layer, mask
 
 
-def _service_box(canvas, x, y, logos, width, scale, style):
-    layer, mask = _badge_box(canvas, x, y, width, scale, style)
+def _service_box(canvas, x, y, logos, width, scale, style, ambient=None):
+    layer, mask = _badge_box(canvas, x, y, width, scale, style, ambient)
     side = round(104 * scale)
     tile_mask = Image.new("L", (side * 4, side * 4))
     ImageDraw.Draw(tile_mask).rounded_rectangle((0, 0, side*4-1, side*4-1), radius=round(76 * scale), fill=255)
@@ -776,11 +778,11 @@ def _service_box(canvas, x, y, logos, width, scale, style):
     return x + layer.width
 
 
-def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size, style):
+def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size, style, ambient=None):
     f_score = font("medium", round(60 * scale))
     icon_img = _load_icon(logo) if isinstance(logo, str) else logo
     tx = round((115 if compact else 165) * scale)
-    badge_layer, mask = _badge_box(canvas, x, y, width, scale, style)
+    badge_layer, mask = _badge_box(canvas, x, y, width, scale, style, ambient)
     badge_w, height = badge_layer.size
     bd = ImageDraw.Draw(badge_layer)
     if icon_img:
@@ -877,6 +879,16 @@ def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
     between = (80 if divider else gap) if badges and logos else 0
     natural_width = sum(row[-1] for row in badges) + gap * max(0, len(badges) - 1) + service_width + between
     scale = min(rating_size / 100, (canvas.width - 2 * x) / natural_width)
+    ambient = None
+    if style["finish"] == "LIQUID" and style["strength"] > 0:
+        left = max(0, round(x))
+        top = max(0, round(y))
+        right = min(canvas.width, round(x + natural_width * scale))
+        bottom = min(canvas.height, round(y + BADGE_H * scale))
+        if right > left and bottom > top:
+            strip = np.asarray(canvas.crop((left, top, right, bottom)).convert("RGB"), dtype=np.float32)
+            luma = (.2126 * strip[..., 0] + .7152 * strip[..., 1] + .0722 * strip[..., 2]) / 255
+            ambient = float(luma.mean())
 
     def separate(start):
         if between and divider:
@@ -886,13 +898,13 @@ def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
         return start + round(between * scale)
 
     if logos and services_first:
-        x = separate(_service_box(canvas, x, y, logos, service_width, scale, style))
+        x = separate(_service_box(canvas, x, y, logos, service_width, scale, style, ambient))
     for i, badge in enumerate(badges):
         if i:
             x += round(gap * scale)
-        x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size, style)
+        x = draw_rating_badge(canvas, x, y, *badge, compact, scale, name_size, style, ambient)
     if logos and not services_first:
-        x = _service_box(canvas, separate(x), y, logos, service_width, scale, style)
+        x = _service_box(canvas, separate(x), y, logos, service_width, scale, style, ambient)
     return x, round(BADGE_H * scale)
 
 

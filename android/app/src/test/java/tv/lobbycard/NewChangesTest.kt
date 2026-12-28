@@ -8,21 +8,26 @@ class NewChangesTest {
         assertEquals("1.2.1", NewChanges.notesVersion("1.2.1-beta.1"))
         assertEquals("1.2.2", NewChanges.notesVersion("1.2.2-beta.1"))
         assertEquals("1.2.2", NewChanges.notesVersion("1.2.2"))
-        assertEquals("1.2.2", NewChanges.baseVersion("1.2.2-beta.3"))
+        assertEquals("1.3.0", NewChanges.notesVersion("1.3.0-beta.1"))
+        assertEquals("1.3.0", NewChanges.notesVersion("1.3.0"))
+        assertEquals("1.3.0", NewChanges.baseVersion("1.3.0-beta.3"))
     }
 
     @Test fun whatsNewDotClearsOnceReleaseNotesAreSeen() {
-        assertTrue(NewChanges.unseenWhatsNew(null, "1.2.2-beta.1"))
-        assertTrue(NewChanges.unseenWhatsNew("1.2.1", "1.2.2-beta.1"))
-        assertFalse(NewChanges.unseenWhatsNew("1.2.2", "1.2.2-beta.1"))
+        assertTrue(NewChanges.unseenWhatsNew(null, "1.3.0-beta.1"))
+        assertTrue(NewChanges.unseenWhatsNew("1.2.2", "1.3.0-beta.1"))
+        assertFalse(NewChanges.unseenWhatsNew("1.3.0", "1.3.0-beta.1"))
         assertFalse(NewChanges.unseenWhatsNew("1.2.1", "1.2.1-beta.1"))
+        assertFalse(NewChanges.unseenWhatsNew("1.2.2", "1.2.2-beta.1"))
     }
 
-    @Test fun appearanceDotOnlyShowsForTheGlassReleaseUntilSeen() {
-        assertTrue(NewChanges.appearanceHasNew("1.2.2-beta.1"))
+    @Test fun appearanceDotOnlyShowsForTheCurrentReleaseUntilSeen() {
+        assertTrue(NewChanges.appearanceHasNew("1.3.0-beta.1"))
+        assertFalse(NewChanges.appearanceHasNew("1.2.2-beta.1"))
         assertFalse(NewChanges.appearanceHasNew("1.2.1-beta.1"))
-        assertTrue(NewChanges.unseenAppearance(null, "1.2.2-beta.1"))
-        assertFalse(NewChanges.unseenAppearance("1.2.2", "1.2.2-beta.1"))
-        assertFalse(NewChanges.unseenAppearance(null, "1.2.1-beta.1"))
+        assertTrue(NewChanges.unseenAppearance(null, "1.3.0-beta.1"))
+        assertTrue(NewChanges.unseenAppearance("1.2.2", "1.3.0-beta.1"))
+        assertFalse(NewChanges.unseenAppearance("1.3.0", "1.3.0-beta.1"))
+        assertFalse(NewChanges.unseenAppearance(null, "1.2.2-beta.1"))
     }
 }
