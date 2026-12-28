@@ -2893,7 +2893,7 @@ class SettingsActivity : Activity() {
         if (feed == Source.LETTERBOXD_LIST) {
             LetterboxdLists.active(this)?.let { media = LetterboxdLists.media(this, it.path) }
         }
-        fun summary() = "${theme.name} · ${size.label}"
+        fun SettingRow.showAppearance() = setChoices(theme.name, size.label)
         val switch = SettingRow(this).apply {
             title = "Mode"
             setIcon(R.drawable.mode)
@@ -2949,7 +2949,7 @@ class SettingsActivity : Activity() {
             setIcon(R.drawable.wallpaper)
             setChevron(true)
             setNew(true)
-            value = summary()
+            showAppearance()
         }
         val personalizationCard = groupCard()
         val dividerAfterAccounts = divider()
@@ -3100,11 +3100,10 @@ class SettingsActivity : Activity() {
         }
         fun controls() {
             val local = mode == Mode.STANDALONE
-            switch.value = if (local) "Standalone" else "Server"
+            switch.setChoices(if (local) "Standalone" else "Server")
             address.visibility = if (local) View.GONE else View.VISIBLE
             updateDividers()
-            picker.value = listOf(feed.provider, sourceLabel(feed), media.labelFor(feed.provider))
-                .joinToString(" · ")
+            picker.setChoices(sourceLabel(feed), media.labelFor(feed.provider), provider = feed.provider)
             picker.setIcon(providerIcon(feed.provider))
             access.value = accountSummary(savedAccounts)
             connect.text = generateLabel()
@@ -3441,7 +3440,7 @@ class SettingsActivity : Activity() {
                 }
                 lookMenu(theme, card) { savedTheme ->
                     theme = savedTheme
-                    style.value = summary()
+                    style.showAppearance()
                     val message = "Look saved. Generate wallpapers to apply it."
                     setHint(message)
                     status.text = message
@@ -3478,7 +3477,7 @@ class SettingsActivity : Activity() {
                 if (size != sizeRow.choice || batch != amount.choice || familyChanged) {
                     batch = amount.choice
                     size = sizeRow.choice
-                    style.value = summary()
+                    style.showAppearance()
                     connect.text = generateLabel()
                     if (familyChanged) showCached()
                     status.text = when {

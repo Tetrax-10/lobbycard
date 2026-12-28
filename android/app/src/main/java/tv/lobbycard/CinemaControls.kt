@@ -15,8 +15,11 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
 import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.KeyEvent
@@ -36,12 +39,14 @@ import kotlin.math.cos
 
 internal fun Context.bundledFont(@FontRes id: Int) = requireNotNull(ResourcesCompat.getFont(this, id))
 
+private const val VALUE_TEXT_SCALE = .84f
+
 /** Inline values inherit the row's focus colour and aren't separate D-pad targets. */
 private class ValueBox : ReplacementSpan() {
     private val ink = Paint()
     private fun prepare(paint: Paint) {
         ink.set(paint)
-        ink.textSize = paint.textSize * .84f
+        ink.textSize = paint.textSize * VALUE_TEXT_SCALE
     }
 
     override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int,
@@ -611,6 +616,8 @@ internal class SettingRow(context: Context) : LinearLayout(context) {
     private val dot = NewDot(context)
     private var currentTitle = ""
     private var currentValue = ""
+    private var choices = emptyList<String>()
+    private var provider = ""
     private var rowActive = false
 
     var title: String
@@ -623,10 +630,39 @@ internal class SettingRow(context: Context) : LinearLayout(context) {
     var value: String
         get() = currentValue
         set(text) {
+            choices = emptyList()
             currentValue = text
             valueView.text = text
             describe()
         }
+
+    fun setChoices(vararg values: String, provider: String = "") {
+        this.provider = provider
+        choices = values.toList()
+        currentValue = (listOf(provider) + choices).filter { it.isNotEmpty() }.joinToString(", ")
+        showChoices()
+        describe()
+    }
+
+    private fun showChoices() {
+        if (choices.isEmpty()) return
+        val available = valueView.width
+        val paint = valueView.paint
+        val labels = choices.toTypedArray()
+        var display = boxed(provider, *labels)
+        // The leading icon already identifies the provider. Keep the media filter readable.
+        if (available > 0 && provider.isNotEmpty() && Layout.getDesiredWidth(display, paint) > available) {
+            display = boxed("", *labels)
+            val overflow = Layout.getDesiredWidth(display, paint) - available
+            if (overflow > 0) {
+                val ink = TextPaint(paint).apply { textSize *= VALUE_TEXT_SCALE }
+                val width = (ink.measureText(labels[0]) - overflow - 1).coerceAtLeast(0f)
+                labels[0] = TextUtils.ellipsize(labels[0], ink, width, TextUtils.TruncateAt.END).toString()
+                display = boxed("", *labels)
+            }
+        }
+        valueView.text = display
+    }
 
     init {
         orientation = HORIZONTAL
@@ -643,6 +679,9 @@ internal class SettingRow(context: Context) : LinearLayout(context) {
         addView(iconView, LayoutParams(dp(20), dp(20)))
         addView(titleView, LayoutParams(-2, -1).apply { marginStart = dp(10) })
         addView(valueView, LayoutParams(0, -1, 1f).apply { marginStart = dp(8) })
+        valueView.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) showChoices()
+        }
         addView(dot, LayoutParams(dp(12), dp(12)).apply { marginStart = dp(6) })
         dot.visibility = View.GONE
         addView(chevron, LayoutParams(dp(14), dp(14)).apply { marginStart = dp(4) })
