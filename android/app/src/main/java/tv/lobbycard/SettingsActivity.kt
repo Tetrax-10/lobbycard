@@ -2038,7 +2038,7 @@ class SettingsActivity : Activity() {
                 val edit = Wallpapers.prefs(this@SettingsActivity).edit()
                     .putString(NewChanges.PREFS_WHATS_NEW_SEEN, NewChanges.notesVersion())
                 if (NewChanges.appearanceHasNew()) {
-                    edit.putString(NewChanges.PREFS_APPEARANCE_SEEN, NewChanges.baseVersion())
+                    edit.putString(NewChanges.PREFS_APPEARANCE_SEEN, NewChanges.APPEARANCE_VERSION)
                 }
                 edit.apply()
                 updateWhatsNewDot()
@@ -3431,7 +3431,7 @@ class SettingsActivity : Activity() {
                 if (newLook) {
                     newLook = false
                     prefs.edit().putString(NewChanges.PREFS_APPEARANCE_SEEN,
-                        NewChanges.baseVersion()).apply()
+                        NewChanges.APPEARANCE_VERSION).apply()
                     look.text = "Customize look"
                     refreshNewDots?.invoke()
                 }

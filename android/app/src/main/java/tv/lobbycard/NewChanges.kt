@@ -2,7 +2,7 @@ package tv.lobbycard
 
 /** Unseen release changes that can show a blue dot until the matching screen is opened. */
 internal object NewChanges {
-    /** Release notes shown for the current version. Update when the next release ships. */
+    /** Bump only for new notes. Maintenance updates share the previous feature release's dots. */
     const val NOTES_VERSION = "1.3.0"
 
     /** Version that introduced the refined glass rating boxes in Appearance. */
@@ -22,8 +22,8 @@ internal object NewChanges {
         seen != notesVersion(versionName)
 
     fun appearanceHasNew(versionName: String = BuildConfig.VERSION_NAME) =
-        baseVersion(versionName) == APPEARANCE_VERSION
+        notesVersion(versionName) == APPEARANCE_VERSION
 
     fun unseenAppearance(seen: String?, versionName: String = BuildConfig.VERSION_NAME) =
-        appearanceHasNew(versionName) && seen != baseVersion(versionName)
+        appearanceHasNew(versionName) && seen != APPEARANCE_VERSION
 }

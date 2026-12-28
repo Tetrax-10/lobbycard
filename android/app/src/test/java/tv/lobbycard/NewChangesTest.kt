@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NewChangesTest {
+    @Test fun badgePatchKeepsFeatureNotesAndBothSeenStates() {
+        val patch = "1.3.1"
+        assertEquals("1.3.0", NewChanges.notesVersion(patch))
+        assertTrue(NewChanges.unseenWhatsNew("1.2.2", patch))
+        assertTrue(NewChanges.unseenAppearance(null, patch))
+        assertFalse(NewChanges.unseenWhatsNew("1.3.0", patch))
+        assertFalse(NewChanges.unseenAppearance("1.3.0", patch))
+        assertTrue(UpdateChecker.isNewer(patch, "1.3.0"))
+    }
+
     @Test fun betaBuildsUseTheirReleaseNotesAndBaseVersion() {
         assertEquals("1.2.1", NewChanges.notesVersion("1.2.1-beta.1"))
         assertEquals("1.2.2", NewChanges.notesVersion("1.2.2-beta.1"))
