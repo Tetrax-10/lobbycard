@@ -2058,6 +2058,7 @@ class SettingsActivity : Activity() {
             "This product uses the TMDB API but is not endorsed or certified by TMDB.",
             "Movie, TV and anime data from Simkl. Trakt and Simkl marks belong to their owners.",
             "Ratings via MDBList. Verified Hot movie list by Kometa on MDBList.",
+            "Streaming, rental and purchase availability by JustWatch via TMDB.",
             "Rotten Tomatoes®, Tomatometer® and Popcornmeter™ are trademarks of Fandango.")
         group("Lobbycard license", "Apache License 2.0")
         val done = button("Done")
@@ -2349,7 +2350,8 @@ class SettingsActivity : Activity() {
     }
 
     private enum class LookPage(val title: String) {
-        BACKDROP("Backdrop"), BOXES("Rating boxes"), MOVIES("Movie ratings"), TV("TV ratings")
+        BACKDROP("Backdrop"), BOXES("Rating boxes"), MOVIES("Movie ratings"), TV("TV ratings"),
+        RELEASE("Availability"), STREAMING("Where to watch")
     }
 
     private fun lookMenu(theme: Theme, card: CachedCard?, onSave: () -> Unit) {
@@ -2403,6 +2405,8 @@ class SettingsActivity : Activity() {
                 LookPage.BOXES -> draft.movieRatings.isNotEmpty()
                 LookPage.MOVIES -> true
                 LookPage.TV -> false
+                LookPage.RELEASE -> return preview.update(draft, null, LookPreview.Example.RELEASE)
+                LookPage.STREAMING -> return preview.update(draft, null, LookPreview.Example.STREAMING)
             }
             preview.update(draft, movie)
         }
@@ -2448,6 +2452,39 @@ class SettingsActivity : Activity() {
                     refreshPreview()
                 }
                 showSize()
+            } else if (section == LookPage.RELEASE || section == LookPage.STREAMING) {
+                fun <T> option(title: String, values: List<T>, current: T, tip: String,
+                               format: (T) -> String, change: Availability.(T) -> Availability) {
+                    val row = ChoiceRow(this, title, values, current, continuous = values.size > 6, format = format)
+                    controls.put(row, 48, 2)
+                    help(row, tip)
+                    row.changed = {
+                        draft = draft.copy(availability = draft.availability.change(row.choice))
+                        refreshPreview()
+                    }
+                }
+                fun toggle(title: String, value: Boolean, tip: String, change: Availability.(Boolean) -> Availability) {
+                    option(title, listOf(true, false), value, tip, { if (it) "On" else "Off" }, change)
+                }
+                val a = draft.availability
+                if (section == LookPage.RELEASE) {
+                    option("Show", AvailabilityMode.entries, a.mode,
+                        "Auto replaces ratings for upcoming titles or when selected ratings are missing.",
+                        { it.title }) { copy(mode = it) }
+                    option("Region", listOf("") + Availability.countries, a.region,
+                        "Hold ← → to choose a country. Auto uses the TV region, or US if unavailable.",
+                        { it.ifEmpty { "Auto · ${Availability().country}" } }) { copy(region = it) }
+                    toggle("Release date", a.dates, "Show the release, premiere or digital date.") { copy(dates = it) }
+                    toggle("Countdown", a.countdown, "Show days left, Tomorrow or Today.") { copy(countdown = it) }
+                    toggle("In theaters", a.cinemas, "Show Coming soon and Now showing for movies.") { copy(cinemas = it) }
+                } else {
+                    toggle("Streaming", a.streaming, "Subscription services in your region · JustWatch.") { copy(streaming = it) }
+                    toggle("Rent & buy", a.purchases, "Include rentals and purchases · JustWatch.") { copy(purchases = it) }
+                    toggle("Service names", a.names, "Hide names when a service logo is available.") { copy(names = it) }
+                    option("Max services", (1..5).toList(), a.limit, "Streaming first, then rental and purchase.",
+                        { it.toString() }) { copy(limit = it) }
+                    controls.put(label("Availability by JustWatch via TMDB.", 13, muted), 48, 2)
+                }
             } else {
                 ratingControls(controls, hint, section == LookPage.MOVIES, { draft }) {
                     draft = it
@@ -2467,7 +2504,7 @@ class SettingsActivity : Activity() {
             refreshPreview()
         }
         category.changed = { showControls() }
-        help(category, "← →  Backdrop, rating boxes, movie ratings or TV ratings      ↓  Edit settings")
+        help(category, "← →  Choose a section      ↓  Edit settings")
         help(save, "Use this look the next time you generate wallpapers.")
         help(reset, "Preview the original backdrop and ratings. Save to keep the reset.")
         help(cancel, "Discard changes and return to Appearance and rotation.")

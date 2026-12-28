@@ -131,7 +131,7 @@ class ServerTests(unittest.TestCase):
                 patch.object(engine, "get_tmdb_details", return_value={"title": "Test", "backdrop_path": ""}) as details:
             engine.run_generation(titles=[(42, False)])
             feeds.assert_not_called()
-            details.assert_called_once_with(42, False)
+            details.assert_called_once_with(42, False, engine.looks.load_look()["availability"])
         self.assertIn("old", engine.load_memory())
 
     def test_wallpaper_status_filters_by_selected_server_source(self):

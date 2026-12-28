@@ -12,6 +12,32 @@ import wallpaper_engine as engine
 
 
 class LookTests(unittest.TestCase):
+    def test_regional_availability_and_rollover(self):
+        from datetime import date, timedelta
+        import availability
+        today = date(2026, 12, 27)
+        details = {"release_date": "2026-09-01", "release_dates": {"results": [
+            {"iso_3166_1": "FR", "release_dates": [{"type": 3, "release_date": "2027-01-23T00:00:00Z"}]},
+            {"iso_3166_1": "US", "release_dates": [{"type": 3, "release_date": "2026-12-15"},
+                                                  {"type": 4, "release_date": "2027-01-23"}]}]}}
+
+        def rows(day=0, rated=True, **options):
+            return availability.badges(availability.normalize(options), True, details, rated,
+                                       today + timedelta(days=day), lambda: True)
+
+        self.assertFalse(rows())
+        self.assertEqual([r[1] for r in rows(region="FR")], ["Coming soon", "23 Jan 2027", "27 days left"])
+        self.assertEqual([r[2] for r in rows(region="FR")], ["In theaters", "Release date", "As of 27 Dec 2026"])
+        self.assertEqual(rows(26, region="FR")[-1][1], "Tomorrow")
+        self.assertEqual(rows(27, region="FR")[-1][1], "Today")
+        self.assertFalse(rows(28, region="FR"))
+        self.assertEqual(rows(rated=False)[1][2], "Digital release")
+        self.assertEqual(rows(mode="ALWAYS")[0][1], "Now showing")
+        self.assertFalse(rows(mode="OFF", rated=False))
+        for bad in (None, {"region": "zzz"}, {"dates": 1}, {"limit": 6}, {"mode": "?"}):
+            with self.assertRaises(ValueError):
+                look.normalize_look({"availability": bad}, strict=True)
+
     def test_mdblist_values_and_legacy_cache_refresh(self):
         data = {"score": 91, "score_average": 93, "ratings": [
             {"source": "rogerebert", "value": 4.0, "votes": None},
@@ -229,6 +255,14 @@ class LookTests(unittest.TestCase):
                     changed = look.normalize_look({"backdropScale": 0.75, "grain": 20})
                     engine.run_generation(titles=[(3, True)], theme="COLOR", look=changed)
                     self.assertEqual(process.call_count, 2)
+                    from datetime import date
+                    details["release_date"] = "2027-01-23"
+                    for day in (20, 20, 21):
+                        engine.run_generation(titles=[(3, True)], theme="COLOR", look=changed,
+                                              local_day=date(2027, 1, day))
+                    self.assertEqual(process.call_count, 4)
+                    self.assertEqual(memory["3"]["availability_day"], "2027-01-21")
+                    self.assertEqual(process.call_args.kwargs["availability_rows"][-1][1], "2 days left")
 
 
 if __name__ == "__main__":

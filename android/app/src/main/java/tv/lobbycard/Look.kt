@@ -13,6 +13,7 @@ internal data class Look(
     val ratingSize: Int = 100,
     val ratingLabels: Boolean = true,
     val ratingLabelSize: Int = 100,
+    val availability: Availability = Availability(),
     val movieRatings: List<String> = DEFAULT_MOVIE_RATINGS,
     val tvRatings: List<String> = DEFAULT_TV_RATINGS,
     val splitMovieRt: Boolean = false,
@@ -70,6 +71,7 @@ internal data class Look(
         .put("ratingSize", ratingSize)
         .put("ratingLabels", ratingLabels)
         .put("ratingLabelSize", ratingLabelSize)
+        .put("availability", availability.toJson())
         .put("ratings", JSONObject()
             .put("movie", JSONArray(movieRatings))
             .put("tv", JSONArray(tvRatings)).apply {
@@ -159,6 +161,7 @@ internal data class Look(
                 ratingSize = obj.optInt("ratingSize", 100),
                 ratingLabels = obj.optBoolean("ratingLabels", true),
                 ratingLabelSize = obj.optInt("ratingLabelSize", 100),
+                availability = Availability.parse(obj.optJSONObject("availability")),
                 gradient = if (gradient.isFinite()) gradient.roundToInt() else DEFAULT_GRADIENT,
                 movieRatings = keys("movie", DEFAULT_MOVIE_RATINGS),
                 tvRatings = keys("tv", DEFAULT_TV_RATINGS),

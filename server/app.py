@@ -125,6 +125,7 @@ def wallpaper_data(item, filename, theme):
         actionUrl=item.get("deep_link") or "",
         title=item.get("title"), year=item.get("year"), genre=item.get("genre"),
         certification=item.get("certification") or "",
+        availabilityDay=item.get("availability_day") or "",
     )
 
 

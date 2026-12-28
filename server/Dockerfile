@@ -16,7 +16,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py access.py gallery.py look.py wallpaper_engine.py ./
+COPY app.py access.py gallery.py look.py availability.py wallpaper_engine.py ./
 COPY fonts/ fonts/
 COPY icons/ icons/
 

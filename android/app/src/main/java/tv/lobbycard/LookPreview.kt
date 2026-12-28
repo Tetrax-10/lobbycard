@@ -34,6 +34,31 @@ internal class LookPreview(
                 Badge("rogerebert", "Roger Ebert", "3.5"), Badge("myanimelist", "MyAnimeList", "8.7"),
                 Badge("score", Look.RATING_LABELS.getValue("score"), "8.2"))), scenery)
 
+    enum class Example { RELEASE, STREAMING }
+    private var example: Example? = null
+
+    private fun availabilitySample(kind: Example, look: Look): Renderer.Preview {
+        val options = look.availability
+        val sample = sample(true)
+        val today = java.time.LocalDate.now()
+        val data = org.json.JSONObject()
+        if (kind == Example.RELEASE) {
+            val date = today.plusDays(27)
+            data.put("release_date", date.toString())
+            data.put("release_dates", org.json.JSONObject("""{"results":[{"iso_3166_1":"${options.country}",
+                "release_dates":[{"type":3,"release_date":"$date"}]}]}"""))
+        } else {
+            data.put("release_date", today.minusDays(14).toString())
+            data.put("watch/providers", org.json.JSONObject("""{"results":{"${options.country}":{
+                "flatrate":[{"provider_id":1,"provider_name":"Vista","logo_path":"sample"},
+                    {"provider_id":2,"provider_name":"Cinema+","logo_path":"sample"}],
+                "rent":[{"provider_id":3,"provider_name":"Studio","logo_path":"sample"}],
+                "buy":[{"provider_id":4,"provider_name":"Orbit","logo_path":"sample"}]}}}"""))
+        }
+        val rows = options.badges(true, data, false, today) { kind == Example.STREAMING }
+        return Renderer.Preview(sample.film.copy(badges = rows.ifEmpty { sample.film.badges }), sample.art)
+    }
+
     private var current: Renderer.Preview? = null
     private var loading = false
     private var draft = Look.DEFAULT
@@ -55,7 +80,7 @@ internal class LookPreview(
                 if (closed || activity.isDestroyed) return@runOnUiThread
                 current = input
                 loading = false
-                if (ratingsMovie == null) update(draft, null)
+                if (ratingsMovie == null && example == null) update(draft, null)
             }
         }
     }
@@ -64,8 +89,11 @@ internal class LookPreview(
         val version = revision
         val settings = draft
         val movie = ratingsMovie
+        val kind = example
         val title = current.takeIf { movie == null }
         val description = when {
+            kind == Example.RELEASE -> "Upcoming movie · ${settings.availability.country} · Sample"
+            kind == Example.STREAMING -> "In theaters & streaming · ${settings.availability.country} · Sample"
             movie != null -> if (movie) "Sample movie ratings" else "Sample TV ratings"
             title != null -> title.film.title
             loading -> "Sample · Loading selected title…"
@@ -73,7 +101,10 @@ internal class LookPreview(
         }
         Wallpapers.previews.execute {
             if (closed || version != revision) return@execute
-            val bitmap = runCatching { renderer.preview(title ?: sample(movie ?: true), theme, settings) }
+            val bitmap = runCatching {
+                val input = if (kind != null) availabilitySample(kind, settings) else title ?: sample(movie ?: true)
+                renderer.preview(input, theme, settings)
+            }
                 .onFailure { Log.w("Lobbycard", "Look preview failed: ${it.javaClass.simpleName}") }.getOrNull()
             activity.runOnUiThread {
                 if (closed || activity.isDestroyed || version != revision) {
@@ -86,7 +117,8 @@ internal class LookPreview(
         }
     }
 
-    fun update(look: Look, movie: Boolean?) {
+    fun update(look: Look, movie: Boolean?, sample: Example? = null) {
+        example = sample
         draft = look
         ratingsMovie = movie
         revision++

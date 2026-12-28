@@ -94,6 +94,12 @@ internal class Renderer(private val context: Context) {
                 canvas.drawLine(x, y, x, y-21, pen)
                 canvas.drawLine(x, y, x+15, y+10, pen)
             }
+            "provider" -> {
+                canvas.drawCircle(x, y, 35f, pen)
+                canvas.drawLine(x-9, y-15, x+15, y, pen)
+                canvas.drawLine(x+15, y, x-9, y+15, pen)
+                canvas.drawLine(x-9, y+15, x-9, y-15, pen)
+            }
             "revenue" -> {
                 canvas.drawCircle(x, y, 35f, pen)
                 val dollar = text(medium, 46, Color.WHITE)
@@ -102,7 +108,7 @@ internal class Renderer(private val context: Context) {
         }
     }
 
-    private fun details(canvas: Canvas, film: Film, badges: List<Badge>, strip: Bitmap?, look: Look): Float {
+    private fun details(canvas: Canvas, film: Film, rows: List<Badge>, strip: Bitmap?, look: Look): Float {
         val meta = text(light, 60)
         var x = left
         fun segment(value: String, face: Typeface = light) {
@@ -117,12 +123,18 @@ internal class Renderer(private val context: Context) {
         }
         segment(listOf(film.year, film.duration).filter { it.isNotBlank() }.joinToString(" • "))
         if (strip == null) return 813f
+        val badges = rows.map {
+            if (it.icon == "provider" && !look.availability.names &&
+                (it.logo in film.providerLogos || it.logo == "sample"))
+                it.copy(value = it.label.substringBefore(" · "), label = it.label.substringAfter(" · ", ""))
+            else it
+        }
         val score = text(medium, 60, Color.WHITE)
         val compact = badges.size > 6
         val ratings = badges.any { ratingKey(it.icon) != null }
         val showNames = !ratings || look.ratingLabels
         val baseSize = if (compact) 36 else 42
-        val nameSize = if (ratings) Math.round(baseSize * look.ratingLabelSize / 100f) else baseSize
+        val nameSize = Math.round(baseSize * look.ratingLabelSize / 100f)
         val label = text(light, nameSize)
         val offset = (nameSize - baseSize) / 2f
         val inset = if (compact) 115f else 165f
@@ -133,7 +145,7 @@ internal class Renderer(private val context: Context) {
             inset + padding + maxOf(score.measureText(it.value), nameWidth)
         }
         val naturalWidth = widths.sum() + gap * (badges.size - 1)
-        val requested = if (ratings) look.ratingSize / 100f else 1f
+        val requested = look.ratingSize / 100f
         val scale = min(requested, (Backdrop.WIDTH - 2 * left) / naturalWidth)
         score.textSize *= scale
         label.textSize *= scale
@@ -148,15 +160,24 @@ internal class Renderer(private val context: Context) {
         val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26ffffff }
         x = left
         for ((index, badge) in badges.withIndex()) {
-            val release = badge.icon in setOf("clock", "calendar", "ticket", "revenue")
-            val image = if (release) null else icon(badge.logo)
+            val image = when {
+                ratings -> icon(badge.logo)
+                badge.icon == "provider" -> film.providerLogos[badge.logo]?.let {
+                    runCatching { decode(it, 65536) }.getOrNull()
+                }
+                else -> null
+            }
             val width = widths[index] * scale
             val bounds = RectF(x, 813f, x + width, 813f + 157f * scale)
             val radius = 20f * scale
             canvas.drawRoundRect(bounds, radius, radius, panel)
             canvas.drawRoundRect(bounds, radius, radius, tint)
-            if (release) {
-                releaseIcon(canvas, badge.icon, x + 78.5f, 891.5f)
+            if (!ratings && image == null) {
+                canvas.save()
+                canvas.translate(x + (if (compact) 58f else 78.5f) * scale, 813f + 78.5f * scale)
+                canvas.scale(scale, scale)
+                releaseIcon(canvas, badge.icon, 0f, 0f)
+                canvas.restore()
             } else if (image != null) {
                 val factor = (if (compact) 34f else 40.5f) * scale / maxOf(image.width, image.height)
                 val cx = x + (if (compact) 58f else 78.5f) * scale
@@ -166,7 +187,7 @@ internal class Renderer(private val context: Context) {
                 canvas.drawBitmap(image, null, RectF(cx - dx, cy - dy, cx + dx, cy + dy), imagePaint)
                 image.recycle()
             }
-            val baseline = if (showNames) 82f - offset else 100.5f
+            val baseline = if (showNames && badge.label.isNotEmpty()) 82f - offset else 100.5f
             canvas.drawText(badge.value, x + inset * scale, 813f + baseline * scale, score)
             if (showNames) canvas.drawText(badge.label, x + inset * scale, 813f + (124f + offset) * scale, label)
             x += width + gap * scale

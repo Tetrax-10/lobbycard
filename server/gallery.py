@@ -7,7 +7,7 @@ import re
 import threading
 from uuid import uuid4
 from html import escape
-from datetime import datetime
+from datetime import datetime, date
 import access
 from wallpaper_engine import run_generation, generation_sources, DIR_COLOR, DIR_DARK, MEMORY_FILE, load_memory as get_memory, save_memory
 
@@ -381,7 +381,7 @@ def _record_last_run():
         print(f"[Schedule] Could not save last run time: {e}")
 
 
-def _run_generation(family_only=False, source_id=None, titles=None, theme=None, job=None, look=None):
+def _run_generation(family_only=False, source_id=None, titles=None, theme=None, job=None, look=None, local_day=None):
     global _gen_running
     _gen_running = True
     try:
@@ -392,7 +392,8 @@ def _run_generation(family_only=False, source_id=None, titles=None, theme=None, 
             save_job(job)
 
         run_generation(batch_size=batch, family_only=family_only, source_id=source_id, titles=titles, theme=theme,
-                       published=published if job else None, cancelled=_cancel.is_set, look=look)
+                       published=published if job else None, cancelled=_cancel.is_set, look=look,
+                       **({"local_day": local_day} if local_day else {}))
         if job:
             job["state"] = ("cancelled" if _cancel.is_set() else
                             "complete" if len(job["ready"]) == len(titles) else
@@ -411,7 +412,8 @@ def _run_generation(family_only=False, source_id=None, titles=None, theme=None, 
             _gen_running = False
 
 
-def start_generation(family_only=False, source_id=None, titles=None, theme=None, label="TV selection", look=None):
+def start_generation(family_only=False, source_id=None, titles=None, theme=None, label="TV selection", look=None,
+                     local_day=None):
     """Start one manual batch, unless another batch is running."""
     global _gen_running
     with _gen_lock:
@@ -428,7 +430,7 @@ def start_generation(family_only=False, source_id=None, titles=None, theme=None,
         try:
             if job:
                 save_job(job)
-            threading.Thread(target=_run_generation, args=(family_only, source_id, titles, theme, job, look),
+            threading.Thread(target=_run_generation, args=(family_only, source_id, titles, theme, job, look, local_day),
                              daemon=True).start()
         except Exception:
             _gen_running = False
@@ -469,6 +471,14 @@ def render_tv():
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
     kwargs = dict(titles=titles, theme=theme, label=label)
+    if "localDay" in body:
+        try:
+            day = date.fromisoformat(body["localDay"])
+            if abs((day - date.today()).days) > 1:
+                raise ValueError
+            kwargs["local_day"] = day
+        except (TypeError, ValueError):
+            return jsonify(error="Check the TV date"), 400
     if settings is not None:
         kwargs["look"] = settings
     job_id = start_generation(bool(body.get("family")), **kwargs)
@@ -535,6 +545,7 @@ def api_status():
                     continue
     return jsonify({
         "supportsLook": True,
+        "supportsAvailability": True,
         "wallpapers": len({name for name, _ in files}),
         "bytes": sum(size for _, size in files),
         "job": job,

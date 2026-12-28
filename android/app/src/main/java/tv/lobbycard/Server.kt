@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
 
 enum class Theme { COLOR, DARK }
 
-data class Card(val title: String, val image: HttpUrl, val action: String?, val certification: String = "")
+data class Card(val title: String, val image: HttpUrl, val action: String?, val certification: String = "",
+                val availabilityDay: String = "")
 internal fun renderBody(titles: List<TitleId>, familyOnly: Boolean, theme: Theme,
                         look: Look = Look.DEFAULT): String {
     require(titles.size in 1..100)
@@ -109,7 +110,8 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
             url.port == base.port && url.username.isEmpty() && url.password.isEmpty() &&
             url.encodedPath.startsWith("/image/")) { "Unexpected image address" }
         return Card(data.getString("title"), url, data.optString("actionUrl")
-            .takeIf { jellyfinItemId(it) != null }, data.optString("certification"))
+            .takeIf { jellyfinItemId(it) != null }, data.optString("certification"),
+            data.optString("availabilityDay").takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }.orEmpty())
     }
 
     /** Build an authenticated request only for the configured server origin. */
@@ -159,11 +161,19 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
 
     internal fun generate(titles: List<TitleId>, label: String): String {
         // Older servers accept unknown JSON fields and would silently render the original layout.
-        if (look != Look.DEFAULT && !status().optBoolean("supportsLook")) {
+        val capabilities = status()
+        if (look != Look.DEFAULT && !capabilities.optBoolean("supportsLook")) {
             throw IOException("Update the server for custom looks, or reset Look to defaults.")
         }
+        val availability = capabilities.optBoolean("supportsAvailability")
+        if (!availability && look.availability != Availability()) {
+            throw IOException("Update the server to 1.2.1 for availability settings.")
+        }
         val url = base.newBuilder().addPathSegments("api/render").build()
-        val body = JSONObject(renderBody(titles, familyOnly, theme, look)).put("label", label.take(120)).toString()
+        val requestLook = if (availability)
+            look.copy(availability = look.availability.copy(region = look.availability.country)) else look
+        val body = JSONObject(renderBody(titles, familyOnly, theme, requestLook)).put("label", label.take(120))
+            .apply { if (availability) put("localDay", java.time.LocalDate.now().toString()) }.toString()
         client.newCall(request(url, body)).execute().use { response ->
             when (response.code) {
                 202 -> {

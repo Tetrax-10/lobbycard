@@ -5,6 +5,8 @@ import json
 import os
 from threading import Lock
 
+import availability
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOOK_FILE = os.path.join(BASE_DIR, "data", "look.json")
 
@@ -35,6 +37,7 @@ DEFAULT_LOOK = {
     "ratingSize": 100,
     "ratingLabels": True,
     "ratingLabelSize": 100,
+    "availability": availability.DEFAULT.copy(),
     "ratings": {
         "movie": ["imdb", "letterboxd", "rt"],
         "tv": ["imdb", "tmdb", "rt", "trakt"],
@@ -112,6 +115,7 @@ def normalize_look(data=None, strict=False):
             raise ValueError("ratingLabels must be a boolean")
         labels = DEFAULT_LOOK["ratingLabels"]
     out["ratingLabels"] = labels
+    out["availability"] = availability.normalize(data.get("availability", {}), strict)
     out["ratings"] = {}
     for media in ("movie", "tv"):
         default = DEFAULT_LOOK["ratings"][media]

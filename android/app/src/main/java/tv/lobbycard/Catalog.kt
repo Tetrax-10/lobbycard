@@ -10,8 +10,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -48,11 +46,12 @@ internal data class Film(
     val title: String, val movie: Boolean, val backdrop: String, val logo: String?,
     val director: String, val year: String, val duration: String, val tagline: String,
     val overview: String, val certification: String, val genres: String,
-    val badges: List<Badge>
+    val badges: List<Badge>,
+    val providerLogos: Map<String, ByteArray> = emptyMap(),
 )
 
-private fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
-private fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name).trim()
+internal fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
+internal fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name).trim()
 
 internal fun badgeList(movie: Boolean, score: Double, ratings: JSONArray?) =
     Look.DEFAULT.orderBadges(movie, allRatingBadges(score, ratings))
@@ -110,31 +109,10 @@ internal fun mediaIds(items: JSONArray?, today: LocalDate, forcedMovie: Boolean?
 
 internal fun trending(items: JSONArray?, today: LocalDate): List<TitleId> = mediaIds(items, today)
 
-internal fun releaseBadges(source: Source, date: String, revenue: Long, today: LocalDate): List<Badge> {
-    val release = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
-    val days = ChronoUnit.DAYS.between(today, release)
-    val cinema = source == Source.TMDB_IN_CINEMAS || source == Source.TRAKT_IN_CINEMAS
-    if (!cinema && days <= 0 && source != Source.TMDB_UPCOMING && source != Source.TRAKT_UPCOMING)
-        return emptyList()
-    val format = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH)
-    return buildList {
-        if (cinema && days <= 0) add(Badge("ticket", "In cinemas", "Now showing"))
-        add(Badge("calendar", "Release date", release.format(format)))
-        if (days > 0) {
-            add(Badge("clock", "As of ${today.format(format)}", if (days == 1L) "1 day left" else "$days days left"))
-        } else if (revenue > 0) {
-            val amount = when {
-                revenue >= 1_000_000_000 -> String.format(Locale.US, "$%.2fB", revenue / 1e9)
-                revenue >= 1_000_000 -> String.format(Locale.US, "$%.1fM", revenue / 1e6)
-                else -> String.format(Locale.US, "$%,d", revenue)
-            }
-            add(Badge("revenue", "Worldwide gross", amount))
-        }
-    }
-}
-
-internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?, source: Source = Source.TRENDING,
-                         metadata: JSONObject? = null, verifiedHot: Boolean = false): Film {
+internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?,
+                         metadata: JSONObject? = null, verifiedHot: Boolean = false,
+                         look: Look = Look.DEFAULT, today: LocalDate = LocalDate.now(),
+                         nowPlaying: () -> Boolean = { false }): Film {
     val logos = obj.optJSONObject("images")?.optJSONArray("logos").objects()
         .filter { it.text("file_path").endsWith(".png") }
     val logo = logos.maxWithOrNull(compareBy<JSONObject> {
@@ -154,15 +132,14 @@ internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?, s
         else -> "$count Seasons"
     }
     val allRatings = allRatingBadges(obj.optDouble("vote_average"), ratings, metadata, movie && verifiedHot)
+    val availability = look.availability.badges(movie, obj, look.orderBadges(movie, allRatings).isNotEmpty(),
+        today, nowPlaying)
     return Film(obj.text(if (movie) "title" else "name"), movie, obj.text("backdrop_path"),
         logo?.text("file_path"), director?.text("name").orEmpty(),
         obj.text(if (movie) "release_date" else "first_air_date").take(4), duration,
         obj.text("tagline"), obj.text("overview"), cert.orEmpty(),
         obj.optJSONArray("genres").objects().joinToString(", ") { it.text("name") },
-        allRatings.ifEmpty {
-            if (movie) releaseBadges(source, obj.text("release_date"), obj.optLong("revenue"), LocalDate.now())
-            else emptyList()
-        })
+        availability.ifEmpty { allRatings })
 }
 
 internal fun filterMedia(items: List<TitleId>, media: MediaFilter): List<TitleId> =
@@ -342,6 +319,23 @@ internal class Catalog(private var keys: Credentials) {
 
     private val resolved = mutableMapOf<String, Int>()
     private val lbResolved = mutableMapOf<String, TitleId?>()
+    private val screenings = mutableMapOf<String, MutableSet<Int>>()
+    private val providerLogos = mutableMapOf<String, ByteArray>()
+
+    private fun inTheaters(country: String, id: Int): Boolean {
+        val ids = screenings.getOrPut(country) {
+            val found = mutableSetOf<Int>()
+            for (page in 1..5) {
+                val data = runCatching {
+                    tmdb("movie/now_playing", page = page, query = mapOf("region" to country))
+                }.getOrNull() ?: break
+                data.optJSONArray("results").objects().mapTo(found) { it.optInt("id") }
+                if (page >= data.optInt("total_pages", 1)) break
+            }
+            found
+        }
+        return id in ids
+    }
 
     private class ProviderHttpError(val status: Int) : IOException(
         if (status in 401..403) "Check the provider credentials." else "Provider returned HTTP $status.")
@@ -392,14 +386,21 @@ internal class Catalog(private var keys: Credentials) {
                 Source.TMDB_POPULAR -> if (movie) "movie/popular" else "tv/popular"
                 Source.TMDB_TOP_RATED -> if (movie) "movie/top_rated" else "tv/top_rated"
                 Source.TMDB_IN_CINEMAS -> if (movie) "movie/now_playing" else "tv/airing_today"
-                Source.TMDB_UPCOMING -> if (movie) "movie/upcoming" else "tv/on_the_air"
+                Source.TMDB_UPCOMING -> if (movie) "movie/upcoming" else "discover/tv"
                 else -> continue
             }
             val allowUnreleased = source == Source.TMDB_UPCOMING
             val part = linkedSetOf<TitleId>()
             var page = 1
             do {
-                val result = tmdb(endpoint, page = page)
+                val query = when {
+                    !movie && source == Source.TMDB_UPCOMING -> mapOf("first_air_date.gte" to today.toString(),
+                        "first_air_date.lte" to today.plusDays(90).toString(), "sort_by" to "popularity.desc")
+                    movie && source in listOf(Source.TMDB_UPCOMING, Source.TMDB_IN_CINEMAS) ->
+                        mapOf("region" to look.availability.country)
+                    else -> emptyMap()
+                }
+                val result = tmdb(endpoint, page = page, query = query)
                 if (result.optInt("page", page) != page) break
                 part.addAll(mediaIds(result.optJSONArray("results"), today, movie, allowUnreleased,
                     includeAnime = "myanimelist" in look.ratings(movie)))
@@ -816,8 +817,9 @@ internal class Catalog(private var keys: Credentials) {
         }
     }
 
-    fun details(id: TitleId, source: Source = Source.TRENDING): Film {
-        val obj = tmdb(id.path, if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings")
+    fun details(id: TitleId, look: Look = Look.DEFAULT): Film {
+        val fields = if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings"
+        val obj = tmdb(id.path, if (look.availability.providers) "$fields,watch/providers" else fields)
         val imdb = if (id.movie) obj.text("imdb_id") else obj.optJSONObject("external_ids")?.text("imdb_id")
         val ratings = if (keys.ratings.isEmpty() || imdb.isNullOrBlank()) null else runCatching {
             val url = "https://api.mdblist.com/imdb/".toHttpUrl().newBuilder()
@@ -829,7 +831,20 @@ internal class Catalog(private var keys: Credentials) {
         val verified = id.movie && rows.objects().any {
             it.text("source") == "popcorn" && it.optInt("value") >= 80
         } && id.id in verifiedHot
-        return filmDetails(id.movie, obj, rows, source, ratings, verified)
+        val film = filmDetails(id.movie, obj, rows, ratings, verified, look) {
+            inTheaters(look.availability.country, id.id)
+        }
+        val logos = mutableMapOf<String, ByteArray>()
+        for (badge in film.badges.filter { it.icon == "provider" }) {
+            val path = badge.logo
+            if (!path.matches(Regex("/[A-Za-z0-9_-]+\\.(jpg|png|webp)"))) continue
+            runCatching {
+                providerLogos.getOrPut(path) {
+                    read(Request.Builder().url("https://image.tmdb.org/t/p/w92$path").build(), 128 * 1024)
+                }
+            }.getOrNull()?.let { logos[path] = it }
+        }
+        return if (logos.isEmpty()) film else film.copy(providerLogos = logos)
     }
 
     fun artwork(path: String): ByteArray {

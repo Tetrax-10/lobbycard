@@ -6,8 +6,8 @@ minSdk = "25"
 targetSdk = "36"
 versionCode = "21"
 versionName = "1.2.0"
-betaCode = "20"
-betaName = "1.2.0-beta.4"
+betaCode = "22"
+betaName = "1.2.1-beta.1"
 
 # Kotlin
 kotlin = "2.3.21"  # https://github.com/JetBrains/kotlin/releases

@@ -13,6 +13,7 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+import availability
 import look as looks
 
 load_dotenv()
@@ -614,9 +615,47 @@ def _load_icon(source):
     return None
 
 
+def _release_icon(key):
+    image = Image.new("RGBA", (162, 162))
+    draw = ImageDraw.Draw(image)
+    color = "#ff965b" if key == "clock" else "white"
+    if key == "calendar":
+        draw.rounded_rectangle((8, 18, 154, 154), radius=16, outline=color, width=12)
+        draw.line((12, 63, 150, 63), fill=color, width=12)
+        for x in (47, 115):
+            draw.line((x, 4, x, 39), fill=color, width=12)
+    elif key == "ticket":
+        draw.rounded_rectangle((1, 25, 161, 137), radius=14, outline=color, width=12)
+        for y in (40, 68, 96, 124):
+            draw.line((107, y, 107, y+10), fill=color, width=12)
+    else:
+        draw.ellipse((5, 5, 157, 157), outline=color, width=12)
+        if key == "clock":
+            draw.line((81, 39, 81, 81, 111, 101), fill=color, width=12)
+        elif key == "revenue":
+            draw.text((52, 21), "$", font=font("medium", 92), fill=color)
+        else:
+            draw.line((63, 51, 111, 81, 63, 111, 63, 51), fill=color, width=12)
+    return image
+
+
+def _provider_logo(path):
+    if not re.fullmatch(r"/[A-Za-z0-9_-]+\.(jpg|png|webp)", path):
+        return None
+    try:
+        r = requests.get(f"https://image.tmdb.org/t/p/w92{path}", timeout=5, allow_redirects=False)
+        if r.status_code == 200 and len(r.content) <= 128 * 1024:
+            image = Image.open(BytesIO(r.content))
+            if max(image.size) <= 512:
+                return image.convert("RGBA")
+    except (requests.RequestException, OSError, ValueError):
+        print("[Availability] Provider logo unavailable")
+    return None
+
+
 def draw_rating_badge(canvas, x, y, source, value, label, logo, width, compact, scale, name_size):
     f_score = font("medium", round(60 * scale))
-    icon_img = _load_icon(logo)
+    icon_img = _load_icon(logo) if isinstance(logo, str) else logo
     tx = round((115 if compact else 165) * scale)
     badge_w = round(width * scale)
     height = round(BADGE_H * scale)
@@ -679,8 +718,7 @@ def rt_logo(rt_critics, rt_audience, certified=False, verified=False):
     return f"rt{1 + 2 * (critics_val < 60) + (audience_val < 60)}"
 
 
-def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
-                 rating_labels=True, rating_label_size=100):
+def _rating_values(ratings, tmdb_rating):
     values = dict(ratings)
     if tmdb_rating:
         values["tmdb"] = str(tmdb_rating)
@@ -689,25 +727,35 @@ def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
     critics, audience = values.get("rt_critics"), values.get("rt_audience")
     if critics or audience:
         values["rt"] = f"{critics or 'N/A'} - {audience or 'N/A'}"
+    return values
+
+
+def draw_ratings(canvas, x, y, ratings, tmdb_rating, order, rating_size=100,
+                 rating_labels=True, rating_label_size=100, release_rows=None):
+    values = _rating_values(ratings, tmdb_rating)
+    critics, audience = values.get("rt_critics"), values.get("rt_audience")
     visible = [key for key in order if values.get(key)]
-    if not visible:
+    if not visible and not release_rows:
         return x, 0
-    compact = len(visible) > 6
+    compact = len(release_rows or visible) > 6
     gap = 16 if compact else BADGE_GAP
     draw = ImageDraw.Draw(canvas)
     score_font = font("medium", 60)
     name_size = int((36 if compact else 42) * rating_label_size / 100 + 0.5)
-    label_font = font("light", name_size) if rating_labels else None
-    badges = []
-    for key in visible:
+    label_font = font("light", name_size) if rating_labels or release_rows else None
+    rows = list(release_rows or [])
+    for key in ([] if release_rows else visible):
         label = ("IMDB" if key == "imdb" else looks.RATING_LABELS[key]) if rating_labels else ""
         logo = key
         if key in ("rt", "rt_critics", "rt_audience"):
             logo = rt_logo(None if key == "rt_audience" else critics, None if key == "rt_critics" else audience,
                            values.get("rt_certified"), values.get("rt_verified"))
+        rows.append((key, values[key], label, logo))
+    badges = []
+    for key, value, label, logo in rows:
         name_width = draw.textlength(label, font=label_font) if label else 0
-        text_w = max(draw.textlength(values[key], font=score_font), name_width)
-        badges.append((key, values[key], label, logo, int(text_w) + (139 if compact else 209)))
+        text_w = max(draw.textlength(value, font=score_font), name_width)
+        badges.append((key, value, label, logo, int(text_w) + (139 if compact else 209)))
     natural_width = sum(row[-1] for row in badges) + gap * (len(badges) - 1)
     scale = min(rating_size / 100, (canvas.width - 2 * x) / natural_width)
     for i, badge in enumerate(badges):
@@ -740,6 +788,7 @@ def render_on_canvas(
     background_dir,
     output_name=None,
     look=None,
+    release_rows=None,
 ):
     """
     Draws all text, badges, logo onto a pre-built canvas.
@@ -876,7 +925,7 @@ def render_on_canvas(
     style = looks.normalized(look)
     _, height = draw_ratings(canvas, LEFT, BADGE_Y, ratings, tmdb_rating,
                              style["ratings"]["movie" if is_movie else "tv"], style["ratingSize"],
-                             style["ratingLabels"], style["ratingLabelSize"])
+                             style["ratingLabels"], style["ratingLabelSize"], release_rows)
     TAG_BOTTOM += height - BADGE_H if height else -(BADGE_H + 41)
     # ── TAGLINE ──────────────────────────────────────────────────────
     max_tag_w = int(CANVAS_W * 0.45)
@@ -993,6 +1042,7 @@ def process_item(
     theme=None,
     output_name=None,
     look=None,
+    availability_rows=None,
 ):
     look = looks.normalized(look)
     # Download backdrop once
@@ -1023,8 +1073,15 @@ def process_item(
 
     saved_files = {}
 
+    release_rows = []
+    for key, value, label, path in availability_rows or []:
+        icon = _provider_logo(path) if key == "provider" else None
+        if icon and not look["availability"]["names"]:
+            value, _, label = label.partition(" · ")
+        release_rows.append((key, value, label, icon or _release_icon(key)))
     common_args = dict(
         output_name=output_name,
+        release_rows=release_rows,
         look=look,
         title=title,
         is_movie=is_movie,
@@ -1134,10 +1191,17 @@ def resolve_tmdb_from_tvdb(tvdb_id):
     return None
 
 
-def get_tmdb_details(tmdb_id, is_movie):
+def get_tmdb_details(tmdb_id, is_movie, options=None):
     media_type = "movie" if is_movie else "tv"
+    append = []
+    if options and options["mode"] != "OFF":
+        if is_movie:
+            append.append("release_dates")
+        if options["streaming"] or options["purchases"]:
+            append.append("watch/providers")
     data = fetch_json(
         f"{TMDB_BASE_URL}/{media_type}/{tmdb_id}?language={LANGUAGE}",
+        {"append_to_response": ",".join(append)} if append else None,
     )
     release_str = data.get("release_date") or data.get("first_air_date") or ""
     return {
@@ -1147,6 +1211,9 @@ def get_tmdb_details(tmdb_id, is_movie):
         "genre": ", ".join(g["name"] for g in data.get("genres", [])),
         "year": release_str[:4],
         "release_date": release_str,
+        "release_dates": data.get("release_dates"),
+        "watch/providers": data.get("watch/providers"),
+        "revenue": data.get("revenue"),
         "tmdb_rating": round(data.get("vote_average", 0), 1),
         "runtime": data.get("runtime"),
         "seasons": data.get("number_of_seasons"),
@@ -1664,8 +1731,24 @@ def generation_sources():
 
 
 def run_generation(batch_size=None, family_only=False, source_id=None, titles=None, theme=None,
-                   published=None, cancelled=None, look=None):
+                   published=None, cancelled=None, look=None, local_day=None):
     active_look = looks.normalized(look) if look is not None else looks.load_look()
+    options = active_look["availability"]
+    today = local_day or datetime.now().date()
+    screenings = None
+
+    def now_playing(movie_id):
+        nonlocal screenings
+        if screenings is None:
+            screenings = set()
+            for page in range(1, 6):
+                result = fetch_json(f"{TMDB_BASE_URL}/movie/now_playing",
+                                    {"region": options["region"] or "US", "page": page})
+                screenings.update(row.get("id") for row in result.get("results", []))
+                if page >= result.get("total_pages", 1):
+                    break
+        return movie_id in screenings
+
     style_hash = looks.look_hash(active_look)
     memory = load_memory()
     ratings_for = batch_ratings(memory)
@@ -1751,7 +1834,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             break
         try:
             names = entry_sources[(tmdb_id, is_movie)]
-            details = get_tmdb_details(tmdb_id, is_movie)
+            details = get_tmdb_details(tmdb_id, is_movie, options)
             title   = details["title"]
 
             if title in excluded:
@@ -1760,10 +1843,6 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
 
             if not details["backdrop_path"]:
                 print(f"[Skip] No backdrop: {title}")
-                continue
-
-            if titles is None and is_unreleased(details["release_date"]):
-                print(f"[Skip] Unreleased: {title}")
                 continue
 
             media_type    = "movie" if is_movie else "tv"
@@ -1775,12 +1854,16 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             ratings = ratings_for(imdb_id, tmdb_id, is_movie)
 
             rating_count = sum(1 for k in ["imdb","letterboxd","rt_critics","tmdb","trakt"] if ratings.get(k))
-            if titles is None and (not imdb_id or rating_count < 2):
+            values = _rating_values(ratings, details["tmdb_rating"])
+            rated = any(values.get(key) for key in active_look["ratings"]["movie" if is_movie else "tv"])
+            rows = availability.badges(options, is_movie, details, rated, today, lambda: now_playing(tmdb_id))
+            if titles is None and not rows and (is_unreleased(details["release_date"]) or not imdb_id or rating_count < 2):
                 print(f"[Skip] Not enough ratings ({rating_count}/2): {title}")
                 continue
 
             cache_key         = imdb_id or index.get((tmdb_id, is_movie)) or f"tmdb_{media_type}_{tmdb_id}"
-            r_hash            = "badges3|" + ratings_hash(ratings) + ("|" + style_hash if style_hash else "")
+            badges_hash = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16] if rows else ""
+            r_hash = "badges4|" + badges_hash + "|" + ratings_hash(ratings) + ("|" + style_hash if style_hash else "")
             cached            = memory.get(cache_key, {})
             hashes = dict(cached.get("theme_hashes", {}))
             if "theme_hashes" not in cached:
@@ -1791,6 +1874,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                       if enabled and theme in (None, key.upper()) and
                       (hashes.get(key) != r_hash or not os.path.isfile(os.path.join(folder, filename)))]
             if not needed:
+                if rows:
+                    cached["availability_day"] = today.isoformat()
                 print(f"[Cache] Up to date: {title}")
                 tag_entry(memory, cache_key, names, active)
                 publish(cache_key)
@@ -1820,6 +1905,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 ratings       = ratings,
                 director      = details.get("director"),
                 look          = active_look,
+                availability_rows = rows,
             )
 
             if not saved_files:
@@ -1835,6 +1921,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 "theme_hashes":   {**hashes, **dict.fromkeys(saved_files, r_hash)},
                 "ratings":        ratings,
                 "ratings_version": 2,
+                "availability_day": today.isoformat() if rows else "",
                 # fields app.py needs
                 "year":           details["year"],
                 "genre":          details["genre"],

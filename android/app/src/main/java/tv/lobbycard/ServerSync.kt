@@ -67,6 +67,12 @@ internal object ServerSync {
         val rows = job.getJSONArray("ready")
         val ready = (0 until rows.length()).map { rows.getString(it) }.toSet()
         val state = job.getString("state")
+        // Keep the complete rotation on screen until the daily batch is ready.
+        if (p.getBoolean("dateJob", false) && state != "complete") {
+            if (state != "running") p.edit().remove("serverJob").remove("dateJob")
+                .putString("serverProgress", "Availability refresh delayed. Cached wallpapers kept.").apply()
+            return
+        }
         if (ready.size > p.getInt("serverReady", 0)) {
             Wallpapers.fetch(c, address, theme, Mode.SERVER, Source.valueOf(p.getString("source", "")!!),
                 Resolution.valueOf(p.getString("resolution", "")!!), p.getInt("batch", 1),
@@ -81,7 +87,7 @@ internal object ServerSync {
             else -> "Render $state · Cached wallpapers kept."
         }
         p.edit().putString("serverProgress", message).putInt("serverReady", ready.size).apply {
-            if (state != "running") remove("serverJob")
+            if (state != "running") remove("serverJob").remove("dateJob")
         }.apply()
     }
 }

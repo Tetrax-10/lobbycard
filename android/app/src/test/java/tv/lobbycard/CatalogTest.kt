@@ -17,17 +17,18 @@ class CatalogTest {
         assertFalse(isFamilyRated(null))
     }
 
-    @Test fun unratedReleaseCardsRespectDatesAndSources() {
+    @Test fun unratedReleaseCardsRespectDatesAndCurrentListings() {
         val today = LocalDate.parse("2026-12-18")
-        val upcoming = releaseBadges(Source.TRAKT_UPCOMING, "2026-12-19", 0, today)
-        assertEquals(listOf("19 Dec 2026", "1 day left"), upcoming.map { it.value })
+        fun badges(date: String, showing: Boolean = false) = filmDetails(true,
+            JSONObject().put("release_date", date).put("revenue", 12500000), null, today = today) { showing }.badges
+        val upcoming = badges("2026-12-19")
+        assertEquals(listOf("19 Dec 2026", "Tomorrow"), upcoming.map { it.value })
         assertEquals("As of 18 Dec 2026", upcoming.last().label)
-        val cinema = releaseBadges(Source.TMDB_IN_CINEMAS, "2026-12-18", 12500000, today)
-        assertEquals(listOf("Now showing", "18 Dec 2026", "$12.5M"), cinema.map { it.value })
-        assertTrue(releaseBadges(Source.TMDB_IN_CINEMAS, "", 0, today).isEmpty())
-        assertTrue(releaseBadges(Source.TRENDING, "2000-10-10", 0, today).isEmpty())
+        assertEquals(listOf("Now showing", "$12.5M"), badges("2026-12-17", true).map { it.value })
+        assertTrue(badges("", true).isEmpty())
+        assertTrue(badges("2000-10-10").isEmpty())
         val rated = JSONObject("""{"vote_average":8.2,"release_date":"2026-12-18"}""")
-        assertEquals("tmdb", filmDetails(true, rated, null, Source.TMDB_IN_CINEMAS).badges.single().icon)
+        assertEquals("tmdb", filmDetails(true, rated, null, today = today.plusDays(1)).badges.single().icon)
     }
     @Test fun trendingFiltersMissingArtworkAndUnreleased() {
         val items = JSONArray("""[
