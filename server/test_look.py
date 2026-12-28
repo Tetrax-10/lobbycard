@@ -25,6 +25,19 @@ class LookTests(unittest.TestCase):
         for bad in (None, {"radius": 101}, {"strength": False}, {"tint": "?"}, {"finish": "?"}):
             with self.assertRaises(ValueError):
                 look.normalize_look({"boxStyle": bad}, strict=True)
+        # The Liquid material revision re-keys Liquid looks only; other styles keep their cache keys.
+        import hashlib, json
+        def old_hash(custom):
+            normalized = look.normalize_look(custom)
+            if normalized["boxStyle"] == look.DEFAULT_BOX_STYLE:
+                del normalized["boxStyle"]
+            payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+            return "look:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+        glass = dict(original, boxStyle=dict(finish="GLASS", radius=60, strength=72, tint="DARK"))
+        liquid = dict(original, boxStyle=dict(finish="LIQUID", radius=60, strength=72, tint="DARK"))
+        self.assertEqual(look.look_hash(glass), old_hash(glass))
+        self.assertNotEqual(look.look_hash(liquid), old_hash(liquid))
+        self.assertNotEqual(look.look_hash(liquid), look.look_hash(glass))
 
     def test_only_black_wordmarks_are_whitened(self):
         image = engine.Image.new("RGBA", (10, 10), "#090909")
@@ -234,6 +247,27 @@ class LookTests(unittest.TestCase):
         liquid, _ = box("LIQUID", strength=100)
         self.assertGreater(liquid.getpixel((150, 4))[0], liquid.getpixel((150, 4))[1])
         self.assertEqual(*box("CLEAR")[0].getpixel((150, 4))[:2])
+
+    def test_liquid_glass_adapts_and_lights_from_one_side(self):
+        def luma(pixel):
+            return (.2126 * pixel[0] + .7152 * pixel[1] + .0722 * pixel[2]) / 255
+        mid = engine.Image.new("RGB", (300, 157), (128, 128, 128))
+        bright, _ = engine._badge_box(mid, 0, 0, 300, 1, dict(look.DEFAULT_BOX_STYLE, finish="LIQUID", radius=100))
+        dark, _ = engine._badge_box(mid, 0, 0, 300, 1, dict(look.DEFAULT_BOX_STYLE, finish="LIQUID",
+                                                               radius=100, tint="DARK"))
+        self.assertGreater(luma(bright.getpixel((150, 110))), luma((128, 128, 128)))
+        self.assertLess(luma(dark.getpixel((150, 110))), luma((128, 128, 128)))
+        # Upper-left rim receives the key light; the lower right is dimmer.
+        self.assertGreater(luma(bright.getpixel((150, 2))), luma(bright.getpixel((150, 154))))
+        # Bright artwork gets less milky body tint than dark artwork.
+        lifted = []
+        for value in (208, 32):
+            backdrop = engine.Image.new("RGB", (300, 157), (value, value, value))
+            lens, _ = engine._badge_box(backdrop, 0, 0, 300, 1,
+                                        dict(look.DEFAULT_BOX_STYLE, finish="LIQUID", radius=100, strength=100))
+            lifted.append(luma(lens.getpixel((150, 110))) - value / 255)
+        self.assertGreater(lifted[0], 0)
+        self.assertGreater(lifted[1], lifted[0])
 
     def test_logo_bands_and_frosted_box_size(self):
         self.assertEqual(engine.rt_logo("59%", None), "rt-rotten")

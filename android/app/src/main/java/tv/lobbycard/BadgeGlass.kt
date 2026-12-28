@@ -46,6 +46,23 @@ internal class BadgeGlass(
             val r = (radius - inset).coerceAtLeast(0f)
             canvas.drawRoundRect(rect, r, r, paint)
         }
+        if (style.finish == BoxFinish.LIQUID) {
+            val factor = target.width.toFloat() / Backdrop.WIDTH
+            val w = (width * factor).roundToInt()
+            val h = (height * factor).roundToInt()
+            val pixels = IntArray(w * h)
+            target.getPixels(pixels, 0, w, (x * factor).roundToInt(), (top * factor).roundToInt(), w, h)
+            val lens = Bitmap.createBitmap(
+                liquidGlass(pixels, w, h, radius * factor, strength, style.dark),
+                w, h, Bitmap.Config.ARGB_8888)
+            paint.style = Paint.Style.FILL
+            paint.shader = shader(lens, x, top, width, height)
+            canvas.drawRoundRect(rect, radius, radius, paint)
+            paint.shader = null
+            lens.recycle()
+            stroke(Color.WHITE, 90, 1.5f)
+            return
+        }
         if (style.finish == BoxFinish.OUTLINE) return stroke(tint, 255, 4f)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
@@ -58,42 +75,47 @@ internal class BadgeGlass(
             BoxFinish.FROSTED -> 76
             BoxFinish.GLASS -> 54
             BoxFinish.CLEAR -> 24
-            else -> 44
+            else -> 0
         }
         paint.color = tint
         paint.alpha = (opacity * strength * if (style.dark) 2 else 1).roundToInt()
         canvas.drawRoundRect(rect, radius, radius, paint)
         if (style.finish == BoxFinish.FROSTED) return
         paint.color = Color.WHITE
-        if (style.finish == BoxFinish.LIQUID) {
-            val factor = target.width.toFloat() / Backdrop.WIDTH
-            val w = (width * factor).roundToInt()
-            val h = (height * factor).roundToInt()
-            val pixels = IntArray(w * h)
-            target.getPixels(pixels, 0, w, (x * factor).roundToInt(), (top * factor).roundToInt(), w, h)
-            val lens = Bitmap.createBitmap(refract(pixels, w, h, radius * factor, strength),
-                w, h, Bitmap.Config.ARGB_8888)
-            paint.shader = shader(lens, x, top, width, height)
-            canvas.drawRoundRect(rect, radius, radius, paint)
-            paint.shader = null
-            lens.recycle()
-        }
         val peak = when (style.finish) {
             BoxFinish.GLASS -> 72
             BoxFinish.CLEAR -> 24
-            else -> 50
+            else -> 0
         }
         paint.shader = LinearGradient(0f, top, 0f, top + height * .52f,
             Color.argb((peak * strength).roundToInt(), 255, 255, 255), 0x00ffffff, Shader.TileMode.CLAMP)
         canvas.drawRoundRect(rect, radius, radius, paint)
         paint.shader = null
-        if (style.finish != BoxFinish.LIQUID) stroke(Color.WHITE, 140, 2f)
+        stroke(Color.WHITE, 140, 2f)
     }
 }
 
-/** Match the server's rounded edge normals, inward sampling and opposing highlights. */
-internal fun refract(pixels: IntArray, w: Int, h: Int, radius: Float, strength: Float): IntArray {
-    val result = pixels.copyOf()
+/** Refract and light the backdrop like a small lens. Keep in step with _liquid_glass on the server. */
+internal fun liquidGlass(pixels: IntArray, w: Int, h: Int, radius: Float, strength: Float,
+                         dark: Boolean): IntArray {
+    if (strength == 0f) return pixels.copyOf()
+    val bevelHeight = .22f * h
+    val sampled = refract(pixels, w, h, radius, strength)
+    var luminance = 0f
+    for (pixel in sampled) luminance += .2126f * ((pixel shr 16) and 255) +
+        .7152f * ((pixel shr 8) and 255) + .0722f * (pixel and 255)
+    val mean = luminance / (w * h * 255f)
+    val opacity = (44f * strength * if (dark) (.70f + .60f * mean) * 2f else 1.15f - .50f * mean)
+    val alpha = opacity.coerceIn(0f, 255f) / 255f
+    val tint = if (dark) 0 else 255
+    for (i in sampled.indices) {
+        val pixel = sampled[i]
+        fun channel(bits: Int): Int {
+            val value = (pixel ushr bits) and 255
+            return (value + (tint - value) * alpha).roundToInt().coerceIn(0, 255)
+        }
+        sampled[i] = (255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
     for (y in 0 until h) {
         val dy = y + .5f - h / 2f
         val qy = abs(dy) - (h / 2f - radius)
@@ -104,24 +126,71 @@ internal fun refract(pixels: IntArray, w: Int, h: Int, radius: Float, strength: 
             val ay = max(qy, 0f)
             val arc = sqrt(ax * ax + ay * ay)
             val depth = max(0f, radius - arc - min(max(qx, qy), 0f))
-            if (depth >= .21f * h) continue
+            if (depth >= bevelHeight) continue
             val nx = sign(dx) * if (arc > 0f) ax / arc else if (qx > qy) 1f else 0f
             val ny = sign(dy) * if (arc > 0f) ay / arc else if (qy >= qx) 1f else 0f
-            val edge = 1f - depth / (.21f * h)
+            val edge = 1f - depth / bevelHeight
             val bevel = edge * edge
-            val bend = .18f * h * strength * bevel
-            val sx = (x - (nx * bend).roundToInt()).coerceIn(0, w - 1)
-            val sy = (y - (ny * bend).roundToInt()).coerceIn(0, h - 1)
-            val pixel = pixels[sy * w + sx]
-            val dot = .64f * nx + .77f * ny
-            val light = dot * dot
-            val rim = max(0f, 1f - depth / (.037f * h))
-            val shine = (strength * (rim * (.32f + .62f * light) + bevel * .18f * light)).coerceAtMost(1f)
+            val index = y * w + x
+            val pixel = sampled[index]
+            val local = (.2126f * ((pixel shr 16) and 255) +
+                .7152f * ((pixel shr 8) and 255) + .0722f * (pixel and 255)) / 255f
+            val dot = -.6f * nx - .8f * ny
+            val front = max(dot, 0f).let { it * it }
+            val back = max(-dot, 0f).let { it * it }
+            val shade = (strength * bevel * (.06f + .24f * back) * (.45f + .55f * local)).coerceIn(0f, 1f)
+            val rim = max(0f, 1f - depth / (.043f * h))
+            val shine = (strength * (rim * (.16f + .78f * front + .18f * back) +
+                bevel * (.06f + .14f * front))).coerceIn(0f, 1f)
+            fun channel(bits: Int): Int {
+                val value = ((pixel ushr bits) and 255) * (1f - shade)
+                return (value + (255f - value) * shine).roundToInt().coerceIn(0, 255)
+            }
+            sampled[index] = (255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
+    }
+    val rows = (h * .52f).roundToInt()
+    val peak = 50f * strength * (1.15f - .45f * mean)
+    for (y in 0 until rows) {
+        val t = if (rows > 1) y / (rows - 1f) else 0f
+        val fade = (peak * (1f - t) / 255f).coerceIn(0f, 1f)
+        for (x in 0 until w) {
+            val index = y * w + x
+            val pixel = sampled[index]
             fun channel(bits: Int): Int {
                 val value = (pixel ushr bits) and 255
-                return value + ((255 - value) * shine).roundToInt()
+                return (value + (255 - value) * fade).roundToInt().coerceIn(0, 255)
             }
-            result[y * w + x] = (255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+            sampled[index] = (255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
+    }
+    return sampled
+}
+
+/** Bend the background inward at the rounded rim and leave the center untouched. */
+internal fun refract(pixels: IntArray, w: Int, h: Int, radius: Float, strength: Float): IntArray {
+    val result = pixels.copyOf()
+    if (strength == 0f) return result
+    val bevelHeight = .22f * h
+    for (y in 0 until h) {
+        val dy = y + .5f - h / 2f
+        val qy = abs(dy) - (h / 2f - radius)
+        for (x in 0 until w) {
+            val dx = x + .5f - w / 2f
+            val qx = abs(dx) - (w / 2f - radius)
+            val ax = max(qx, 0f)
+            val ay = max(qy, 0f)
+            val arc = sqrt(ax * ax + ay * ay)
+            val depth = max(0f, radius - arc - min(max(qx, qy), 0f))
+            if (depth >= bevelHeight) continue
+            val nx = sign(dx) * if (arc > 0f) ax / arc else if (qx > qy) 1f else 0f
+            val ny = sign(dy) * if (arc > 0f) ay / arc else if (qy >= qx) 1f else 0f
+            val edge = 1f - depth / bevelHeight
+            val bevel = edge * edge
+            val bend = .19f * h * strength * (.72f * bevel + .28f * bevel * bevel)
+            val sx = (x - (nx * bend).roundToInt()).coerceIn(0, w - 1)
+            val sy = (y - (ny * bend).roundToInt()).coerceIn(0, h - 1)
+            result[y * w + x] = pixels[sy * w + sx]
         }
     }
     return result

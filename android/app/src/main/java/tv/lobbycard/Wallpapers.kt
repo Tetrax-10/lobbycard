@@ -168,7 +168,9 @@ object Wallpapers {
             else -> Look.PREFS_KEY
         }] as? String)
         val lookSignature = look.signature()
-        val sameRender = before["renderRevision"] == RENDER_REVISION &&
+        // Only Liquid glass artwork changed; keep cached Frosted and other finishes valid.
+        val renderRevision = RENDER_REVISION + if (look.boxStyle.finish == BoxFinish.LIQUID) 1 else 0
+        val sameRender = before["renderRevision"] == renderRevision &&
             (before["renderedLook"] as? String ?: "") == lookSignature
         val old = rotationCards(before, familyOnly, excluded).filter { File(dir, it.file).isFile }
         val cards = mutableListOf<CachedCard>()
@@ -314,7 +316,7 @@ object Wallpapers {
                 .putString("sourceMedia", media.name)
                 .putString("resolution", size.name)
                 .putString("renderedLook", lookSignature)
-                .putInt("renderRevision", RENDER_REVISION)
+                .putInt("renderRevision", renderRevision)
                 .putInt("batch", limit).putInt("count", cards.size)
                 .putLong("attempt", now)
             if (!automatic) edit.putLong("generatedAt", now)

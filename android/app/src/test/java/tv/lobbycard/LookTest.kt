@@ -19,6 +19,28 @@ class LookTest {
         }
     }
 
+    @Test fun liquidGlassTintsAdaptsAndLightsFromOneSide() {
+        fun luma(pixel: Int) = (.2126f * (pixel shr 16 and 255) +
+            .7152f * (pixel shr 8 and 255) + .0722f * (pixel and 255)) / 255f
+        val mid = IntArray(300 * 157) { 0xff808080.toInt() }
+        val bright = liquidGlass(mid, 300, 157, 78f, 1f, false)
+        val dark = liquidGlass(mid, 300, 157, 78f, 1f, true)
+        assertTrue(bright.all { it ushr 24 == 255 })
+        assertTrue(luma(bright[110 * 300 + 150]) > luma(mid[0]))
+        assertTrue(luma(dark[110 * 300 + 150]) < luma(mid[0]))
+        // Light from the upper left: front rim is brighter than the lower right.
+        assertTrue(luma(bright[2 * 300 + 150]) > luma(bright[154 * 300 + 150]))
+        // A bright backdrop receives less milky tint than a dark backdrop.
+        val lightBackdrop = IntArray(300 * 157) { 0xffd0d0d0.toInt() }
+        val darkBackdrop = IntArray(300 * 157) { 0xff202020.toInt() }
+        val lifted = luma(liquidGlass(lightBackdrop, 300, 157, 78f, 1f, false)[110 * 300 + 150]) - luma(lightBackdrop[0])
+        val liftedMore = luma(liquidGlass(darkBackdrop, 300, 157, 78f, 1f, false)[110 * 300 + 150]) - luma(darkBackdrop[0])
+        assertTrue(lifted > 0f && liftedMore > lifted)
+        // Zero strength is a pass-through and the material is deterministic.
+        assertTrue(mid.contentEquals(liquidGlass(mid, 300, 157, 78f, 0f, false)))
+        assertTrue(bright.contentEquals(liquidGlass(mid, 300, 157, 78f, 1f, false)))
+    }
+
     @Test fun boxStylesPreserveOldProfilesAndTravelToTheServer() {
         val old = Look.parse("""{"ratingSize":120}""")
         assertEquals(BoxStyle(), old.boxStyle)

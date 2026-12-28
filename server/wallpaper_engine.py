@@ -667,8 +667,8 @@ def _provider_logo(path):
     return None
 
 
-def _liquid_glass(layer, radius, strength):
-    """Refract only the artwork at the curved rim, before adding type and logos."""
+def _liquid_glass(layer, radius, strength, dark):
+    """Refract and light the backdrop like a small lens. Keep in step with BadgeGlass.kt."""
     w, h = layer.size
     y, x = np.ogrid[:h, :w]
     dx = x.astype(np.float32) + .5 - w / 2
@@ -676,21 +676,41 @@ def _liquid_glass(layer, radius, strength):
     # Distance and outward normal of the nearest rounded-rectangle edge.
     qx = np.abs(dx) - (w / 2 - radius)
     qy = np.abs(dy) - (h / 2 - radius)
-    arc = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0))
+    ax, ay = np.maximum(qx, 0), np.maximum(qy, 0)
+    arc = np.hypot(ax, ay)
     depth = np.maximum(0, radius - arc - np.minimum(np.maximum(qx, qy), 0))
     length = np.maximum(arc, 1e-5)
-    nx = np.sign(dx) * np.where(arc > 0, np.maximum(qx, 0) / length, qx > qy)
-    ny = np.sign(dy) * np.where(arc > 0, np.maximum(qy, 0) / length, qy >= qx)
-    bevel = np.maximum(0, 1 - depth / (.21 * h)) ** 2
-    bend = .18 * h * strength * bevel
+    nx = np.sign(dx) * np.where(arc > 0, ax / length, qx > qy)
+    ny = np.sign(dy) * np.where(arc > 0, ay / length, qy >= qx)
+    edge = np.clip(1 - depth / (.22 * h), 0, 1)
+    bevel = edge * edge
+    bend = .19 * h * strength * (.72 * bevel + .28 * bevel * bevel)
     sx = np.clip(x - np.rint(nx * bend).astype(int), 0, w - 1)
     sy = np.clip(y - np.rint(ny * bend).astype(int), 0, h - 1)
     pixels = np.asarray(layer)[sy, sx].astype(np.float32)
-    # Opposing highlights along the upper left and lower right rim.
-    light = (.64 * nx + .77 * ny) ** 2
-    rim = np.maximum(0, 1 - depth / (.037 * h))
-    shine = strength * (rim * (.32 + .62 * light) + bevel * .18 * light)
-    pixels += (255 - pixels) * shine[:, :, None]
+    # A tinted body adapts to the brightness behind it instead of washing out bright art.
+    luma = (.2126 * pixels[..., 0] + .7152 * pixels[..., 1] + .0722 * pixels[..., 2]) / 255
+    mean = float(luma.mean())
+    opacity = 44 * strength * ((.70 + .60 * mean) * 2 if dark else 1.15 - .50 * mean)
+    alpha = min(255, max(0, opacity)) / 255
+    tint = np.zeros(3, np.float32) if dark else np.full(3, 255, np.float32)
+    pixels = pixels * (1 - alpha) + tint * alpha
+    local = (.2126 * pixels[..., 0] + .7152 * pixels[..., 1] + .0722 * pixels[..., 2]) / 255
+    # Light from the upper left: a bright front rim, a weaker reflection, and a soft inner shade.
+    dot = -.6 * nx - .8 * ny
+    front, back = np.maximum(dot, 0) ** 2, np.maximum(-dot, 0) ** 2
+    shade = np.clip(strength * bevel * (.06 + .24 * back) * (.45 + .55 * local), 0, 1)
+    pixels *= (1 - shade)[..., None]
+    rim = np.maximum(0, 1 - depth / (.043 * h))
+    shine = np.clip(strength * (rim * (.16 + .78 * front + .18 * back)
+                                + bevel * (.06 + .14 * front)), 0, 1)
+    pixels += (255 - pixels) * shine[..., None]
+    # The broad top reflection fades above the score and stays quieter over bright artwork.
+    rows = round(h * .52)
+    if rows > 0:
+        peak = 50 * strength * (1.15 - .45 * mean)
+        fade = np.clip(peak * np.linspace(1, 0, rows, dtype=np.float32) / 255, 0, 1)
+        pixels[:rows] += (255 - pixels[:rows]) * fade[:, None, None]
     return Image.fromarray(np.clip(pixels + .5, 0, 255).astype(np.uint8))
 
 
@@ -714,27 +734,29 @@ def _badge_box(canvas, x, y, width, scale, style):
     ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=radius, fill=255)
     if not strength:
         return layer, mask
+    if finish == "LIQUID":
+        layer = _liquid_glass(layer, radius, strength, dark)
+        glass = ImageDraw.Draw(layer, "RGBA")
+        glass.rounded_rectangle(bounds, radius=radius, outline=(255, 255, 255, round(90 * strength)),
+                                width=max(1, round(1.5 * scale)))
+        return layer, mask
     tint = (0, 0, 0) if dark else (255, 255, 255)
     glass = ImageDraw.Draw(layer, "RGBA")
     if finish == "OUTLINE":
         glass.rounded_rectangle(bounds, radius=radius, outline=(*tint, round(255 * strength)),
                                 width=max(1, round(4 * scale)))
         return layer, mask
-    opacity = {"FROSTED": 76, "GLASS": 54, "CLEAR": 24, "LIQUID": 44}[finish]
+    opacity = {"FROSTED": 76, "GLASS": 54, "CLEAR": 24}[finish]
     glass.rectangle(bounds, fill=(*tint, round(opacity * strength * (2 if dark else 1))))
     if finish == "FROSTED":
         return layer, mask
-    if finish == "LIQUID":
-        layer = _liquid_glass(layer, radius, strength)
-        glass = ImageDraw.Draw(layer, "RGBA")
     # The reflection fades out above the score, leaving the center transparent.
-    peak = {"GLASS": 72, "CLEAR": 24, "LIQUID": 50}[finish]
+    peak = {"GLASS": 72, "CLEAR": 24}[finish]
     for row in range(round(height * .52)):
         alpha = round(peak * strength * (1 - row / (height * .52)))
         glass.line((0, row, badge_w - 1, row), fill=(255, 255, 255, alpha))
-    if finish != "LIQUID":
-        glass.rounded_rectangle(bounds, radius=radius, outline=(255, 255, 255, round(140 * strength)),
-                                width=max(1, round(2 * scale)))
+    glass.rounded_rectangle(bounds, radius=radius, outline=(255, 255, 255, round(140 * strength)),
+                            width=max(1, round(2 * scale)))
     return layer, mask
 
 

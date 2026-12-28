@@ -237,5 +237,7 @@ def look_hash(look):
         return ""
     if normalized["boxStyle"] == DEFAULT_BOX_STYLE:
         del normalized["boxStyle"]  # Preserve existing custom-look cache keys.
+    elif normalized["boxStyle"]["finish"] == "LIQUID":
+        normalized["lens"] = 2  # Liquid glass material revision; only Liquid renders re-key.
     payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
     return "look:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
