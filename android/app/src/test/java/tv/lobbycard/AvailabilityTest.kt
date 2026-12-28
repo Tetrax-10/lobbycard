@@ -39,6 +39,16 @@ class AvailabilityTest {
         assertEquals(look, Look.parse(look.signature()))
     }
 
+    @Test fun theatricalReturnDoesNotChangeTheOriginalPremiere() {
+        val reissue = JSONObject("""{"release_dates":{"results":[{"iso_3166_1":"US","release_dates":[
+            {"type":3,"release_date":"2024-09-27"},{"type":4,"release_date":"2024-11-12"},
+            {"type":2,"release_date":"2027-01-01"}]}]}}""")
+        val rows = options.copy(mode = AvailabilityMode.ALWAYS).badges(true, reissue, true, today) { false }
+        assertEquals("Back in theaters", rows.first().label)
+        assertEquals(listOf("1 Jan 2027", "5 days left"), rows.map { it.value })
+        assertTrue(options.badges(true, reissue, true, today) { false }.isEmpty())
+    }
+
     @Test fun premiereRollsOverAndInvalidDatesAreIgnored() {
         val tv = JSONObject("""{"first_air_date":"2026-12-28"}""")
         fun rows(day: Long) = options.badges(false, tv, true, today.plusDays(day)) { error("TV") }

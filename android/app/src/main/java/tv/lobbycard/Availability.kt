@@ -51,21 +51,27 @@ internal fun Availability.badges(movie: Boolean, obj: JSONObject, rated: Boolean
     val regionData = obj.optJSONObject("release_dates")?.optJSONArray("results").objects()
         .firstOrNull { it.text("iso_3166_1") == country }
     val releases = regionData?.optJSONArray("release_dates").objects()
-    fun first(type: Int) = releases.filter { it.optInt("type") == type }
-        .mapNotNull { date(it.text("release_date")) }.minOrNull()
-    val theater = if (movie) first(3) ?: first(2) else null
-    val digital = if (movie) first(4) else null
+    fun datesOf(type: Int) = releases.filter { it.optInt("type") == type }
+        .mapNotNull { date(it.text("release_date")) }
+    val wide = datesOf(3)
+    val limited = datesOf(2)
+    val theater = if (movie) wide.minOrNull() ?: limited.minOrNull() else null
+    val digital = if (movie) datesOf(4).minOrNull() else null
     val premiere = date(obj.text(if (movie) "release_date" else "first_air_date"))
     val launch = listOfNotNull(theater, digital).minOrNull() ?: premiere
     val upcoming = launch != null && launch >= today
-    if (!upcoming && (mode == AvailabilityMode.UPCOMING || (mode == AvailabilityMode.AUTO && rated)))
+    val runs = wide + limited
+    val returning = if (cinemas && theater != null && theater < today)
+        runs.filter { it >= today }.minOrNull() else null
+    if (!upcoming && ((mode == AvailabilityMode.UPCOMING && returning == null) || (mode == AvailabilityMode.AUTO && rated)))
         return emptyList()
-    val showing = movie && cinemas && (theater ?: premiere)?.let {
+    val showing = movie && cinemas && (runs.filter { it <= today }.maxOrNull() ?: premiere)?.let {
         it <= today && it >= today.minusDays(90)
     } == true && nowPlaying()
-    val target = if (upcoming) launch else digital?.takeIf { it >= today }
+    val target = if (upcoming) launch else if (!showing && returning != null) returning else digital?.takeIf { it >= today }
     val event = when {
         !movie -> "Series premiere"
+        returning != null && target == returning -> "Back in theaters"
         target != null && target == digital && target != theater -> "Digital release"
         theater != null && cinemas -> "In theaters"
         else -> "Release date"

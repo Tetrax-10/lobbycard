@@ -50,24 +50,33 @@ def badges(options, movie, details, rated, today, now_playing):
     local = next((area for area in countries if area.get("iso_3166_1") == country), {})
     dates = local.get("release_dates") or []
 
-    def first(kind):
+    def dates_of(kind):
         days = (_date(row.get("release_date")) for row in dates if row.get("type") == kind)
-        return min(filter(None, days), default=None)
+        return list(filter(None, days))
 
-    theater = (first(3) or first(2)) if movie else None
-    digital = first(4) if movie else None
+    wide, limited = dates_of(3), dates_of(2)
+    theater = min(wide or limited, default=None) if movie else None
+    digital = min(dates_of(4), default=None) if movie else None
     premiere = _date(details.get("release_date"))
     launch = min(filter(None, (theater, digital)), default=premiere)
     upcoming = launch is not None and launch >= today
-    if not upcoming and (mode == "UPCOMING" or (mode == "AUTO" and rated)):
+    runs = wide + limited
+    returning = None
+    if options["cinemas"] and theater and theater < today:
+        returning = min((day for day in runs if day >= today), default=None)
+    if not upcoming and ((mode == "UPCOMING" and not returning) or (mode == "AUTO" and rated)):
         return []
-    opening = theater or premiere
+    opening = max((day for day in runs if day <= today), default=premiere)
     showing = (movie and options["cinemas"] and opening and today - timedelta(days=90) <= opening <= today
                and now_playing())
     target = launch if upcoming else digital if digital and digital >= today else None
+    if returning and not showing:
+        target = returning
     event = "Release date"
     if not movie:
         event = "Series premiere"
+    elif returning and target == returning:
+        event = "Back in theaters"
     elif target and target == digital and target != theater:
         event = "Digital release"
     elif theater and options["cinemas"]:

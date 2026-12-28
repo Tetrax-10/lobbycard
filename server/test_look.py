@@ -34,6 +34,11 @@ class LookTests(unittest.TestCase):
         self.assertEqual(rows(rated=False)[1][2], "Digital release")
         self.assertEqual(rows(mode="ALWAYS")[0][1], "Now showing")
         self.assertFalse(rows(mode="OFF", rated=False))
+        details["release_dates"]["results"][1]["release_dates"] = [
+            {"type": 3, "release_date": "2024-09-27"}, {"type": 2, "release_date": "2027-01-01"}]
+        self.assertEqual(rows(mode="ALWAYS")[0][2], "Back in theaters")
+        self.assertEqual(rows(mode="ALWAYS")[1][1], "5 days left")
+        self.assertFalse(rows())
         for bad in (None, {"region": "zzz"}, {"dates": 1}, {"limit": 6}, {"mode": "?"}):
             with self.assertRaises(ValueError):
                 look.normalize_look({"availability": bad}, strict=True)
