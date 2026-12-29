@@ -47,7 +47,20 @@ internal data class Look(
     val tvMinimum: Int = 3,
     val backups: List<String> = DEFAULT_BACKUPS,
     val boxStyle: BoxStyle = BoxStyle(),
+    val artworkOnly: Boolean = false,
+    val showInformation: Boolean = true,
+    val gradientEnabled: Boolean = true,
 ) {
+    // The preset overrides the two switches without replacing the saved custom look.
+    val drawsInformation get() = !artworkOnly && showInformation
+    val drawsGradient get() = !artworkOnly && gradientEnabled
+
+    fun backdropLabel(theme: Theme) = when {
+        drawsGradient -> theme.name
+        drawsInformation -> "Full image"
+        else -> "Artwork only"
+    }
+
     fun ratings(movie: Boolean): List<String> = if (movie) movieRatings else tvRatings
 
     fun withRatings(movie: Boolean, keys: List<String>): Look =
@@ -106,6 +119,11 @@ internal data class Look(
         .put("backdropScale", (backdropScale * 100).roundToInt() / 100.0)
         .put("grain", grain)
         .put("gradient", gradient)
+        .apply {
+            if (artworkOnly) put("artworkOnly", true)
+            if (!showInformation) put("showInformation", false)
+            if (!gradientEnabled) put("gradientEnabled", false)
+        }
         .put("ratingSize", ratingSize)
         .put("ratingLabels", ratingLabels)
         .put("ratingLabelSize", ratingLabelSize)
@@ -214,6 +232,9 @@ internal data class Look(
                 boxStyle = BoxStyle.parse(obj.optJSONObject("boxStyle")),
                 availability = Availability.parse(obj.optJSONObject("availability")),
                 gradient = if (gradient.isFinite()) gradient.roundToInt() else DEFAULT_GRADIENT,
+                artworkOnly = obj.opt("artworkOnly") == true,
+                showInformation = obj.opt("showInformation") != false,
+                gradientEnabled = obj.opt("gradientEnabled") != false,
                 movieRatings = keys("movie", DEFAULT_MOVIE_RATINGS),
                 tvRatings = keys("tv", DEFAULT_TV_RATINGS),
                 ratingFallback = ratings?.optBoolean("fallback") == true,

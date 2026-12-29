@@ -148,6 +148,19 @@ class LookTest {
         assertTrue(fallback.orderBadges(true, emptyList()).isEmpty())
     }
 
+    @Test fun artworkPresetPreservesCustomSettingsAndLegacyZeroGradient() {
+        val legacy = Look.parse("""{"gradient":0}""")
+        assertTrue(legacy.drawsGradient && legacy.drawsInformation)
+        assertTrue(listOf("artworkOnly", "showInformation", "gradientEnabled").none { legacy.toJson().has(it) })
+        for (info in listOf(true, false)) for (gradient in listOf(true, false)) {
+            val custom = legacy.copy(showInformation = info, gradientEnabled = gradient)
+            val preset = Look.parse(custom.copy(artworkOnly = true).signature())
+            assertTrue(!preset.drawsInformation && !preset.drawsGradient)
+            assertEquals(custom, preset.copy(artworkOnly = false))
+            assertEquals(custom, Look.parse(custom.signature()))
+        }
+    }
+
     @Test fun gradientDarkensOnlyTheFadedPartOfTheArtwork() {
         assertEquals(1f, Look(gradient = 0).artworkLight(.6f))
         assertEquals(.6f, Look.DEFAULT.artworkLight(.6f))

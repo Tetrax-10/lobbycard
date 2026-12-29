@@ -142,14 +142,16 @@ internal fun filmDetails(movie: Boolean, obj: JSONObject, ratings: JSONArray?,
         else -> "$count Seasons"
     }
     val allRatings = allRatingBadges(obj.optDouble("vote_average"), ratings, metadata, movie && verifiedHot)
-    val availability = look.availability.badges(movie, obj, look.orderBadges(movie, allRatings).isNotEmpty(),
-        today, nowPlaying)
+    val badges = if (look.drawsInformation) {
+        look.availability.badges(movie, obj, look.orderBadges(movie, allRatings).isNotEmpty(),
+            today, nowPlaying).withRatings(allRatings)
+    } else emptyList()
     return Film(obj.text(if (movie) "title" else "name"), movie, obj.text("backdrop_path"),
         logo?.text("file_path"), director?.text("name").orEmpty(),
         obj.text(if (movie) "release_date" else "first_air_date").take(4), duration,
         obj.text("tagline"), obj.text("overview"), cert.orEmpty(),
         obj.optJSONArray("genres").objects().joinToString(", ") { it.text("name") },
-        availability.withRatings(allRatings))
+        badges)
 }
 
 internal fun filterMedia(items: List<TitleId>, media: MediaFilter): List<TitleId> =
@@ -828,6 +830,11 @@ internal class Catalog(private var keys: Credentials) {
     }
 
     fun details(id: TitleId, look: Look = Look.DEFAULT): Film {
+        if (!look.drawsInformation) {
+            // Keep certification for family filtering; skip credits, logos, offers and MDBList.
+            val obj = tmdb(id.path, if (id.movie) "release_dates" else "content_ratings")
+            return filmDetails(id.movie, obj, null, look = look)
+        }
         val fields = if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings"
         val obj = tmdb(id.path, if (look.availability.providers) "$fields,watch/providers" else fields)
         val imdb = if (id.movie) obj.text("imdb_id") else obj.optJSONObject("external_ids")?.text("imdb_id")

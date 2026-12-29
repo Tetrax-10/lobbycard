@@ -122,6 +122,7 @@ Choose **Mode → Standalone** on the TV. Open **Accounts → TMDB** and enter a
 ## Features
 
 - **Customize look**: Open **Appearance → Customize look**. On **Edit**, press Left or Right to choose a section and Down to adjust its settings. Save and generate wallpapers to apply.
+- **Backdrop (development build)**: **Artwork only** fills the screen with the original artwork and preserves your other settings. For independent control, switch off **Show information** to hide text and badges, or **Gradient** to remove shading and fill the screen at full brightness. With Gradient on, **Edit → Adjustments** controls artwork size, gradient strength and Color grain. A strength of 0% still keeps the original edge fade. Server mode requires a matching server build for the new switches.
 - **Rating boxes**: Preview five glass and outline finishes up close or on the full wallpaper. Adjust corner radius, strength and tint. These settings also style release dates and streaming logos. Use server 1.3.0 for the updated Liquid glass finish.
 - **Availability**: Choose a country by name to see local movie releases, TV premieres, theatrical returns and countdowns. Under **Where to watch**, place up to five service logos before or after ratings. Availability data comes from JustWatch via TMDB.
 - **Rating fallback**: Set separate movie and TV targets and choose which providers can fill missing scores.

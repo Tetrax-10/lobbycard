@@ -36,6 +36,9 @@ DEFAULT_LOOK = {
     "backdropScale": 0.90,
     "grain": 14,
     "gradient": 100,
+    "artworkOnly": False,
+    "showInformation": True,
+    "gradientEnabled": True,
     "ratingSize": 100,
     "ratingLabels": True,
     "ratingLabelSize": 100,
@@ -138,12 +141,13 @@ def normalize_look(data=None, strict=False):
                 out[key] = default
         else:
             out[key] = default
-    labels = data.get("ratingLabels", DEFAULT_LOOK["ratingLabels"])
-    if not isinstance(labels, bool):
-        if strict:
-            raise ValueError("ratingLabels must be a boolean")
-        labels = DEFAULT_LOOK["ratingLabels"]
-    out["ratingLabels"] = labels
+    for key in ("ratingLabels", "artworkOnly", "showInformation", "gradientEnabled"):
+        value = data.get(key, DEFAULT_LOOK[key])
+        if not isinstance(value, bool):
+            if strict:
+                raise ValueError(f"{key} must be a boolean")
+            value = DEFAULT_LOOK[key]
+        out[key] = value
     out["boxStyle"] = normalize_box_style(data.get("boxStyle", {}), strict)
     out["availability"] = availability.normalize(data.get("availability", {}), strict)
     fallback = ratings.get("fallback", False)
@@ -230,11 +234,18 @@ def normalized(look):
     return normalize_look(look)
 
 
+def draws_information(look):
+    return not look["artworkOnly"] and look["showInformation"]
+
+
 def look_hash(look):
     """Default look keeps the pre-1.2 cache key; changes invalidate renders."""
     normalized = normalize_look(look)
     if normalized == DEFAULT_LOOK:
         return ""
+    for key in ("artworkOnly", "showInformation", "gradientEnabled"):
+        if normalized[key] == DEFAULT_LOOK[key]:
+            del normalized[key]  # Keep pre-artwork custom Look hashes unchanged.
     if normalized["boxStyle"] == DEFAULT_BOX_STYLE:
         del normalized["boxStyle"]  # Preserve existing custom-look cache keys.
     elif normalized["boxStyle"]["finish"] == "LIQUID":

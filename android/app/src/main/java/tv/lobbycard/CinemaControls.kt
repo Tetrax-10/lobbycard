@@ -206,18 +206,33 @@ private fun blend(from: Int, to: Int, t: Float): Int {
 }
 
 internal class ChoiceRow<T>(
-    context: Context, title: String, private val options: List<T>, current: T,
+    context: Context, title: String, options: List<T>, current: T,
     private val continuous: Boolean = false, insetDp: Int = 0,
     private val sectionSelector: Boolean = false,
     private val format: (T) -> String
 ) : Button(context) {
+    private var options = options
     private val density = resources.displayMetrics.density
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
     private var index = options.indexOf(current).coerceAtLeast(0)
-    private val grow = FloatArray(options.size).also { if (it.isNotEmpty()) it[index] = 1f }
+    private var grow = FloatArray(options.size).also { if (it.isNotEmpty()) it[index] = 1f }
     private var markAnimator: ValueAnimator? = null
     val choice get() = options[index]
     var changed: () -> Unit = {}
+
+    /** Keep focus on the switch while the available editor sections change. */
+    fun setSections(sections: List<T>) {
+        require(sectionSelector && sections.isNotEmpty())
+        if (sections == options) return
+        index = sections.indexOf(choice).coerceAtLeast(0)
+        options = sections
+        markAnimator?.cancel()
+        grow = FloatArray(options.size).also { it[index] = 1f }
+        isFocusable = sections.size > 1
+        isClickable = isFocusable
+        describe()
+        invalidate()
+    }
 
     fun pick(value: T) {
         val next = options.indexOf(value).also { require(it >= 0) }
@@ -264,7 +279,7 @@ internal class ChoiceRow<T>(
         describe()
         setOnClickListener { move(1) }
         setOnKeyListener { _, key, event ->
-            if (options.size == 1) return@setOnKeyListener false
+            if (this.options.size == 1) return@setOnKeyListener false
             val step = when (key) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> -1
                 KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -315,7 +330,7 @@ internal class ChoiceRow<T>(
         ink.alpha = 255
         ink.color = if (focused) Cinema.charcoal else Cinema.white
         val label = format(choice)
-        if (sectionSelector) return drawSection(canvas, label, focused)
+        if (sectionSelector && adjustable) return drawSection(canvas, label, focused)
         val center = height / 2f - if (adjustable) 5 * density else 0f
         canvas.drawText(label, end, center - (ink.ascent() + ink.descent()) / 2, ink)
         if (!adjustable) return

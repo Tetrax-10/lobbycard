@@ -13,6 +13,51 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 class RendererDeviceTest {
+    @Test fun artworkOnlyKeepsBrightnessAndSkipsForegroundInPreviewAndOutput() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = Renderer(context)
+        val film = filmDetails(true, JSONObject("""{"title":"Visible title","backdrop_path":"/sample.png"}"""), null)
+        val art = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        val grey = 0xffb4b4b4.toInt()
+        art.eraseColor(grey)
+        val input = Renderer.Preview(film, art)
+        val bytes = ByteArrayOutputStream().also { art.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val output = File.createTempFile("art", ".jpg", context.cacheDir)
+        try {
+            for (theme in Theme.entries) {
+                val clean = Look(artworkOnly = true)
+                val preview = renderer.preview(input, theme, clean, closeUp = true)
+                val pixels = IntArray(preview.width * preview.height)
+                preview.getPixels(pixels, 0, preview.width, 0, 0, preview.width, preview.height)
+                assertEquals(0, pixels.count { it != grey })
+                preview.recycle()
+                val withInfo = renderer.preview(input, theme, Look(gradientEnabled = false))
+                withInfo.getPixels(pixels, 0, withInfo.width, 0, 0, withInfo.width, withInfo.height)
+                assertEquals(grey, pixels.last())
+                assertNotEquals(0, pixels.count { it != grey })
+                withInfo.recycle()
+                renderer.render({ path ->
+                    assertEquals(film.backdrop, path)
+                    bytes
+                }, film.copy(logo = "/unused.png"), theme, output, Resolution.HD, clean)
+                val result = BitmapFactory.decodeFile(output.path)
+                val row = IntArray(result.width)
+                for (y in 0 until result.height) {
+                    result.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                    check(row.all { it == grey }) { "Unexpected overlay at y=$y" }
+                }
+                result.recycle()
+            }
+            val styled = renderer.preview(input, Theme.DARK, Look(showInformation = false, gradient = 0))
+            assertEquals(0xff000000.toInt(), styled.getPixel(0, 539))
+            assertNotEquals(grey, styled.getPixel(600, 150))
+            styled.recycle()
+        } finally {
+            art.recycle()
+            output.delete()
+        }
+    }
+
     @Test fun liquidBadgesMatchFreshDrawsAtEveryPosition() {
         val target = Bitmap.createBitmap(Backdrop.WIDTH, 221, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(target)

@@ -1142,7 +1142,10 @@ def render_on_canvas(
             cx += int(draw.textlength(" • ", font=f_b))
         cx = draw_text_segment(genre, cx, CERT_GENRE_Y, f_cert_genre)
 
-    # ── SAVE ─────────────────────────────────────────────────────────
+    return _save_canvas(canvas, background_dir, output_name, is_movie, tmdb_id)
+
+
+def _save_canvas(canvas, background_dir, output_name, is_movie, tmdb_id):
     out = canvas.convert("RGB")
     subdir = background_dir
     os.makedirs(subdir, exist_ok=True)
@@ -1187,26 +1190,27 @@ def process_item(
 
     # Fetch logo once
     media_type = "movie" if is_movie else "tv"
-    logo_path = get_logo(media_type, tmdb_id)
-
-    # Compute shift once
-    shift = compute_shift(original)
-    scale = look["backdropScale"]
-    shrunk_w = int(CANVAS_W * scale)
-    shrunk_h = int(CANVAS_H * scale)
+    show_info = looks.draws_information(look)
+    logo_path = get_logo(media_type, tmdb_id) if show_info else None
     backdrop = resize_to_fill(original.convert("RGBA"), CANVAS_W, CANVAS_H)
-    enhancer = ImageEnhance.Brightness(backdrop.convert("RGB"))
-    backdrop = enhancer.enhance(0.65).convert("RGBA")
-    backdrop_small = backdrop.resize((shrunk_w, shrunk_h), Image.LANCZOS)
-    grad_overlay = make_gradient_overlay(shrunk_w, shrunk_h, look["gradient"])
-    backdrop_small.paste(grad_overlay, (0, 0), grad_overlay)
-    mask = build_vignette_mask(shrunk_h, shrunk_w)
-    backdrop_small.putalpha(mask)
-    offset_x = (CANVAS_W - shrunk_w) + shift
+    styled = look["gradientEnabled"] and not look["artworkOnly"]
+    if styled:
+        scale = look["backdropScale"]
+        shrunk_w = int(CANVAS_W * scale)
+        shrunk_h = int(CANVAS_H * scale)
+        enhancer = ImageEnhance.Brightness(backdrop.convert("RGB"))
+        backdrop = enhancer.enhance(0.65).convert("RGBA")
+        backdrop_small = backdrop.resize((shrunk_w, shrunk_h), Image.LANCZOS)
+        grad_overlay = make_gradient_overlay(shrunk_w, shrunk_h, look["gradient"])
+        backdrop_small.paste(grad_overlay, (0, 0), grad_overlay)
+        backdrop_small.putalpha(build_vignette_mask(shrunk_h, shrunk_w))
+        offset_x = (CANVAS_W - shrunk_w) + compute_shift(original)
 
     saved_files = {}
 
     release_rows = []
+    if not show_info:
+        availability_rows = None
     for key, value, label, path in availability_rows or []:
         icon = _provider_logo(path) if key == "provider" else _release_icon(key)
         if icon is not None:
@@ -1232,19 +1236,20 @@ def process_item(
         logo_path=logo_path,
     )
 
-    if VARIANT_DARK and theme in (None, "DARK"):
-        canvas = build_canvas_DARK(original)
-        canvas.paste(backdrop_small, (offset_x, 0), backdrop_small)
-        f = render_on_canvas(canvas, background_dir=DIR_DARK, **common_args)
+    for variant, enabled, directory in (("DARK", VARIANT_DARK, DIR_DARK), ("COLOR", VARIANT_COLOR, DIR_COLOR)):
+        if not enabled or theme not in (None, variant):
+            continue
+        if styled:
+            canvas = build_canvas_DARK(original) if variant == "DARK" else build_canvas_COLOR(original, look)
+            canvas.paste(backdrop_small, (offset_x, 0), backdrop_small)
+        else:
+            canvas = backdrop.copy() if show_info else backdrop
+        if show_info:
+            f = render_on_canvas(canvas, background_dir=directory, **common_args)
+        else:
+            f = _save_canvas(canvas, directory, output_name, is_movie, tmdb_id)
         if f:
-            saved_files["dark"] = f
-
-    if VARIANT_COLOR and theme in (None, "COLOR"):
-        canvas = build_canvas_COLOR(original, look)
-        canvas.paste(backdrop_small, (offset_x, 0), backdrop_small)
-        f = render_on_canvas(canvas, background_dir=DIR_COLOR, **common_args)
-        if f:
-            saved_files["color"] = f
+            saved_files[variant.lower()] = f
 
     return saved_files
 
@@ -1865,6 +1870,9 @@ def generation_sources():
 def run_generation(batch_size=None, family_only=False, source_id=None, titles=None, theme=None,
                    published=None, cancelled=None, look=None, local_day=None):
     active_look = looks.normalized(look) if look is not None else looks.load_look()
+    show_info = looks.draws_information(active_look)
+    # Server feeds use scores and offers for selection. Explicit TV lists don't need them.
+    needs_scores = show_info or titles is None
     options = active_look["availability"]
     today = local_day or datetime.now().date()
     screenings = None
@@ -1966,7 +1974,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             break
         try:
             names = entry_sources[(tmdb_id, is_movie)]
-            details = get_tmdb_details(tmdb_id, is_movie, options)
+            details = get_tmdb_details(tmdb_id, is_movie, options if needs_scores else None)
             title   = details["title"]
 
             if title in excluded:
@@ -1983,11 +1991,12 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             if family_only and not is_family_certification(certification):
                 print(f"[Skip] Not family rated ({certification or 'unrated'}): {title}")
                 continue
-            ratings = ratings_for(imdb_id, tmdb_id, is_movie)
+            ratings = ratings_for(imdb_id, tmdb_id, is_movie) if needs_scores else {}
 
             values = _rating_values(ratings, details["tmdb_rating"])
             visible = looks.visible_ratings(active_look["ratings"], is_movie, values)
-            rows = availability.badges(options, is_movie, details, bool(visible), today, lambda: now_playing(tmdb_id))
+            rows = availability.badges(options, is_movie, details, bool(visible), today,
+                                       lambda: now_playing(tmdb_id)) if needs_scores else []
             # The feed's two-score threshold must also count backup and audience-only scores.
             rating_count = sum(bool(values.get(k)) for k in ("imdb", "letterboxd", "rt", "tmdb", "trakt"))
             if active_look["ratings"]["fallback"]:
@@ -1997,6 +2006,9 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 continue
 
             cache_key         = imdb_id or index.get((tmdb_id, is_movie)) or f"tmdb_{media_type}_{tmdb_id}"
+            if not show_info:
+                rows = []
+                values = {}
             badges_hash = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16] if rows else ""
             r_hash = "badges7|" + badges_hash + "|" + ratings_hash(values) + ("|" + style_hash if style_hash else "")
             cached            = memory.get(cache_key, {})
@@ -2054,8 +2066,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 "last_processed": _now(),
                 "ratings_hash":   r_hash,
                 "theme_hashes":   {**hashes, **dict.fromkeys(saved_files, r_hash)},
-                "ratings":        ratings,
-                "ratings_version": RATINGS_VERSION,
+                "ratings":        ratings if needs_scores else cached.get("ratings", {}),
+                "ratings_version": RATINGS_VERSION if needs_scores else cached.get("ratings_version"),
                 "availability_day": today.isoformat() if rows else "",
                 # fields app.py needs
                 "year":           details["year"],

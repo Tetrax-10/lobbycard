@@ -116,6 +116,13 @@ Version 1.2.2 added `supportsBoxStyle` to `/api/status`. Update to 1.3.0
 for the improved Liquid glass finish and consistent tint across each row.
 The default frosted look remains compatible with the 1.2.1 image.
 
+Development builds advertise `supportsArtworkControls` in `/api/status`.
+The optional Look fields `artworkOnly` (default `false`), `showInformation`
+and `gradientEnabled` (both default `true`) control artwork presentation.
+Artwork only overrides the other two switches without changing their saved
+values. Disabling the gradient uses a full-brightness center crop for both
+themes. The numeric `gradient` setting retains its previous meaning.
+
 By default the gallery, generation and deletion controls share the same port
 and do not require authentication. Use that mode only on a trusted LAN and do
 not forward port `5000` to the internet. For internet access, enable the

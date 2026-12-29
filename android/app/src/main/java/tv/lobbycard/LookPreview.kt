@@ -140,7 +140,7 @@ internal class LookPreview(
                     return@runOnUiThread
                 }
                 if (bitmap != null) image.setImageBitmap(bitmap)
-                caption.text = if (bitmap != null) "${theme.name}  ·  $description" else "Preview unavailable"
+                caption.text = if (bitmap != null) "${settings.backdropLabel(theme)}  ·  $description" else "Preview unavailable"
             }
         }
     }
