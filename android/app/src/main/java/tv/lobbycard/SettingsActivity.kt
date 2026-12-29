@@ -2100,13 +2100,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.wallpaper, "Preview the details",
                     "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
             }
-            else -> {
+            "1.3.0" -> {
                 feature(R.drawable.mode, "A clearer Settings screen",
                     "Mode, Library, Accounts and Appearance now sit in grouped rows with blue dots for unseen changes.")
                 feature(R.drawable.star, "Refined Liquid glass",
                     "Every box in a row shares one glass tint, so the first badge no longer stands out from the rest.")
                 feature(R.drawable.wallpaper, "Calmer focus",
                     "Selected rows and buttons highlight in orange without growing past their cards.")
+            }
+            else -> {
+                feature(R.drawable.wallpaper, "Artwork only",
+                    "Open Appearance → Customize look and turn on Artwork only for a full-screen image. Turn it off to restore your settings.")
+                feature(R.drawable.mode, "Choose what stays visible",
+                    "Hide titles and details with Show information, or turn off Gradient for full brightness without edge fading.")
+                feature(R.drawable.sparkles, "Fine-tune the backdrop",
+                    "With Gradient on, select Adjustments to change artwork size, shading and Color grain. Save and generate to apply.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
