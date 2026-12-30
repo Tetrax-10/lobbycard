@@ -18,6 +18,7 @@ app = Blueprint("gallery", __name__)
 
 EXCLUDE_FILE  = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "excluded.json")
 _gen_running  = False
+_focus_running = False
 _gen_lock     = threading.Lock()
 _cancel = threading.Event()
 JOB_FILE = os.path.join(os.path.dirname(MEMORY_FILE), "tv_job.json")
@@ -416,7 +417,7 @@ def start_generation(family_only=False, source_id=None, titles=None, theme=None,
     """Start one manual batch, unless another batch is running."""
     global _gen_running
     with _gen_lock:
-        if _gen_running:
+        if _gen_running or _focus_running:
             return False
         job = None
         _cancel.clear()
@@ -460,7 +461,9 @@ def tv_titles(body):
 
 
 @app.route("/api/render", methods=["POST"])
+@app.route("/api/render/focus", methods=["POST"])
 def render_tv():
+    global _focus_running
     body = request.get_json(silent=True)
     titles = tv_titles(body)
     if not titles:
@@ -489,6 +492,26 @@ def render_tv():
             return jsonify(error="Check the TV date"), 400
     if settings is not None:
         kwargs["look"] = settings
+    if request.path == "/api/render/focus":
+        if len(titles) != 1 or len(body["titles"]) != 1 or len(titles[0]) != 2 or not theme:
+            return jsonify(error="Expected a single title ID and theme"), 400
+        if not isinstance(body.get("family", False), bool):
+            return jsonify(error="Invalid family filter"), 400
+        # Keep peak memory bounded and leave the gallery's job, progress and replay untouched.
+        with _gen_lock:
+            if _gen_running or _focus_running:
+                return jsonify(error="Server busy"), 409
+            _focus_running = True
+        try:
+            image = run_generation(family_only=body.get("family", False), titles=titles,
+                                   theme=theme, look=settings or {}, local_day=kwargs.get("local_day"),
+                                   focus=True)
+        finally:
+            with _gen_lock:
+                _focus_running = False
+        if not image:
+            return jsonify(error="No eligible wallpaper"), 404
+        return image, 200, {"Content-Type": "image/jpeg", "Cache-Control": "private, no-store"}
     job_id = start_generation(bool(body.get("family")), **kwargs)
     if not job_id:
         return jsonify(error="Server busy"), 409
@@ -557,6 +580,7 @@ def api_status():
         "supportsServiceBox": True,
         "supportsArtworkControls": True,
         "supportsMultipleBackdrops": True,
+        "supportsFocusedTitle": True,
         "supportsBoxStyle": True,
         "supportsRatingFallback": True,
         "wallpapers": len({name for name, _ in files}),

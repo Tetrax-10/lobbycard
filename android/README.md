@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.5.0** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.6.0** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.5.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.5.0/lobbycard-1.5.0.apk)
+Download the signed universal [lobbycard-1.6.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.6.0/lobbycard-1.6.0.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.5.0.apk
+adb install -r lobbycard-1.6.0.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.5.0 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.6.0 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -313,6 +313,32 @@ For optional Jellyfin actions the server sends `jellyfin://items/<id>`.
 Lobbycard converts the ID into an explicit Jellyfin Android TV `ItemId`
 intent when the installed app supports it. Launching a title starts a fresh
 Jellyfin task. This requires a configured library and matching account on TV.
+
+## Follow focused title
+
+Select Lobbycard as your Projectivy wallpaper provider and set up TMDB on
+the TV. In Server mode, update the server to 1.6.0 or later for new images.
+
+1. Open **Rotation → Follow focused title** and turn it on. It starts off.
+2. Choose **Focus delay**: Instant or 100–500 ms in 100 ms steps. The default
+   is 300 ms. A longer delay skips more titles as you scroll.
+3. Optionally open **Channels**, allow TV listings access, then select
+   **Watch Next** or open an app to enable individual channels. Choose 3, 5
+   (default), 10 or 15 **Items per channel**. Select **Done** in each menu,
+   including Rotation, to start preparing images in the background.
+
+Projectivy supplies the highlighted title on compatible movie and series
+cards. Returning to apps resumes normal rotation. Lobbycard can follow cards
+outside your selected channels and Library. New images may take a few seconds;
+ambiguous matches, missing artwork and filters can prevent a change.
+
+TV listings access is optional. It lets Lobbycard prepare searchable Android
+TV rows in advance. Their names, order and availability can differ from
+Projectivy’s. Lobbycard looks up titles on TMDB and, in Server mode, sends
+matched IDs and rendering settings to your server. It reuses eligible saved
+artwork and caches prepared images plus up to 20 other recent wallpapers
+separately from your batch and screensaver. Turning off Follow focused title
+clears this separate cache.
 
 ## Screensaver
 

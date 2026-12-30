@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.5.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.6.0** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.5.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.6.0` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.5.0
+    image: ghcr.io/prsmstudio/lobbycard:1.6.0
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -116,7 +116,11 @@ Version 1.2.2 added `supportsBoxStyle` to `/api/status`. Update to 1.3.0
 for the improved Liquid glass finish and consistent tint across each row.
 The default frosted look remains compatible with the 1.2.1 image.
 
-Version 1.5.0 adds `supportsMultipleBackdrops` to `/api/status`. The TV can
+Version 1.6.0 adds `supportsFocusedTitle` to `/api/status`. To prepare
+wallpapers for Projectivy channels or follow the highlighted movie or series,
+see [Follow focused title](../android/README.md#follow-focused-title).
+
+Version 1.5.0 added `supportsMultipleBackdrops` to `/api/status`. The TV can
 request up to five distinct TMDB backdrops per title or one random image.
 Each image counts toward the batch limit. Older servers support the default
 **Rotation → Backdrops per title → 1**.
@@ -136,7 +140,7 @@ built-in authentication and HTTPS proxy described under
 
 ## Secure remote access (VPS)
 
-Lobbycard 1.5.0 can be exposed through a domain name with HTTPS, admin sign-in
+Lobbycard 1.6.0 can be exposed through a domain name with HTTPS, admin sign-in
 and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
 existing unauthenticated LAN behavior.
 
@@ -297,6 +301,13 @@ the pairing id and verifier; an administrator approves the code with
 `POST /api/pair/approve`. Pairing requests expire after five minutes and can be
 used once. `GET /api/auth/devices` and `POST /api/auth/revoke` require the admin
 session.
+
+`POST /api/render/focus` accepts one TMDB ID in `titles`, for example
+`{"titles":["movie/42"],"theme":"COLOR"}`. It supports the same device
+authorization, Look, family filter and local date as a TV render. It returns
+a single JPEG directly to the TV without replacing the gallery, current batch
+or last generation job. A busy renderer returns 409; an unavailable or
+filtered image returns 404.
 
 The Android app uses its own accounts and list selection. `POST /api/render`
 accepts `{"titles":["movie/42","tv/42"],"family":false,"theme":"COLOR","label":"TMDB Popular"}`

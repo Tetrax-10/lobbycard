@@ -2125,13 +2125,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.sparkles, "Fine-tune the backdrop",
                     "With Gradient on, select Adjustments to change artwork size, shading and Color grain. Save and generate to apply.")
             }
-            else -> {
+            "1.5.0" -> {
                 feature(R.drawable.screensaver, "Lobbycard as your screensaver",
                     "Play saved wallpapers with crossfades, timing and shuffle. Open Screensaver → Set up on TV for Android TV settings and the Google TV guide.")
                 feature(R.drawable.wallpaper, "More backdrops per title",
                     "Choose up to five images per title or one random image in Rotation. Batch size limits the total. In Server mode, update the server to 1.5.0 first.")
                 feature(R.drawable.countdown, "A new settings layout",
                     "Appearance holds your look and resolution. Rotation holds batch size, refresh and family ratings. Preview the screensaver from its own row.")
+            }
+            else -> {
+                feature(R.drawable.wallpaper, "Follow the highlighted title",
+                    "Turn on Rotation → Follow focused title to show artwork as you browse Projectivy. Return to apps to resume rotation. Server mode needs server 1.6.0.")
+                feature(R.drawable.mode, "Prepare channels in advance",
+                    "Open Rotation → Channels and allow TV listings. Choose Watch Next or channels by app, then prepare 3, 5, 10 or 15 titles per channel.")
+                feature(R.drawable.countdown, "Set the focus delay",
+                    "Choose Instant or wait up to 500 ms before switching artwork. The default 300 ms skips titles as you scroll.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -2991,6 +2999,132 @@ class SettingsActivity : Activity() {
         dialog.open(preview, 420)
     }
 
+    private var afterListingsPermission: (() -> Unit)? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 601) return
+        val resume = afterListingsPermission
+        afterListingsPermission = null
+        if (FocusChannels.allowed(this)) {
+            resume?.invoke()
+        } else {
+            val dialog = Menu("Channels")
+            dialog.pinTop(label(getString(R.string.channels_denied), 14, muted), 86)
+            val settings = button("App permissions").apply {
+                setOnClickListener {
+                    dialog.dismiss()
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+            }
+            val back = button("Back").apply { setOnClickListener { dialog.dismiss() } }
+            dialog.pin(settings, 48, 6)
+            dialog.pin(back, 48, 4)
+            dialog.open(back, 410)
+        }
+    }
+
+    private fun channelSwitch(dialog: Menu, channel: FocusChannel, selected: MutableSet<String>,
+                              hint: TextView, onChanged: () -> Unit = {}) {
+        val row = ChoiceRow(this, channel.label, listOf(false, true), channel.key in selected) {
+            if (it) "On" else "Off"
+        }
+        row.changed = {
+            if (row.choice) selected.add(channel.key) else selected.remove(channel.key)
+            onChanged()
+        }
+        dialog.panel.put(row, 48)
+        row.setOnFocusChangeListener { view, focused ->
+            if (focused) {
+                dialog.alignListEdge(view)
+                hint.text = getString(R.string.channels_row, channel.label)
+            }
+        }
+    }
+
+    private fun appChannelsMenu(group: List<FocusChannel>, selected: MutableSet<String>, onChanged: () -> Unit) {
+        val dialog = Menu(group.first().app)
+        val hint = label("", 12, muted)
+        group.forEach { channelSwitch(dialog, it, selected, hint, onChanged) }
+        dialog.boxScroll(menuBoxHeight(group.size, menuRowCapacity(194, 48), 48))
+        dialog.pin(hint, 52, 4)
+        dialog.pin(button("Done").apply {
+            setOnFocusChangeListener { _, focused -> if (focused) hint.setText(R.string.channels_app_done) }
+            setOnClickListener { dialog.dismiss() }
+        }, 48, 4)
+        dialog.open(dialog.panel.getChildAt(0), 448)
+    }
+
+    private fun channelsMenu(parent: Menu, options: ChannelOptions, save: (ChannelOptions) -> Unit) {
+        if (!parent.isShowing) return
+        if (!FocusChannels.allowed(this)) {
+            afterListingsPermission = { channelsMenu(parent, options, save) }
+            requestPermissions(arrayOf(FocusChannels.PERMISSION), 601)
+            return
+        }
+        val dialog = Menu("Channels")
+        val limit = ChoiceRow(this, "Items per channel", ChannelOptions.limits, options.limit) { it.toString() }
+        dialog.pinTop(limit, 48)
+        dialog.pinTop(Space(this), 6)
+        val hint = label(getString(R.string.channels_limit), 12, muted)
+        val done = button("Done")
+        val loading = label("Finding TV channels…", 14, muted).apply { setPadding(dp(12), 0, 0, 0) }
+        dialog.panel.put(loading, 48)
+        dialog.boxScroll(menuBoxHeight(1, menuRowCapacity(248, 48), 48))
+        dialog.pin(hint, 52, 4)
+        dialog.pin(done, 48, 4)
+        done.setOnClickListener { dialog.dismiss() }
+        done.setOnFocusChangeListener { _, focused ->
+            if (focused) hint.setText(R.string.channels_done)
+        }
+        limit.setOnFocusChangeListener { _, focused ->
+            if (focused) hint.setText(R.string.channels_limit)
+        }
+        dialog.open(limit, 448)
+        val app = applicationContext
+        Wallpapers.previews.execute {
+            val channels = try { FocusChannels.discover(app) } catch (e: Exception) {
+                android.util.Log.w("Lobbycard", "Cannot list TV channels: ${e.javaClass.simpleName}")
+                emptyList()
+            }
+            runOnUiThread {
+                if (!dialog.isShowing || isDestroyed) return@runOnUiThread
+                if (channels.isEmpty()) {
+                    loading.setText(R.string.channels_unavailable)
+                    done.setText(R.string.channels_back)
+                    return@runOnUiThread
+                }
+                dialog.panel.removeAllViews()
+                val selected = options.selected.intersect(channels.map { it.key }.toSet()).toMutableSet()
+                channelSwitch(dialog, FocusChannels.watchNext, selected, hint)
+                for (group in FocusChannels.byApp(channels)) {
+                    val row = SettingRow(this).apply {
+                        title = group.first().app
+                        setIcon(0)
+                        setChevron(true)
+                    }
+                    fun showCount() = row.setChoices(getString(R.string.channels_count,
+                        group.count { it.key in selected }, group.size))
+                    showCount()
+                    row.setOnClickListener { appChannelsMenu(group, selected, ::showCount) }
+                    dialog.panel.put(row, 48)
+                    row.setOnFocusChangeListener { view, focused ->
+                        if (focused) {
+                            dialog.alignListEdge(view)
+                            hint.text = getString(R.string.channels_app_hint, row.title)
+                        }
+                    }
+                }
+                dialog.boxScroll(menuBoxHeight(dialog.panel.childCount, menuRowCapacity(248, 48), 48))
+                done.setOnClickListener {
+                    save(ChannelOptions(selected.toSet(), limit.choice))
+                    dialog.dismiss()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
@@ -3196,7 +3330,7 @@ class SettingsActivity : Activity() {
                 prefs.getString(NewChanges.PREFS_WHATS_NEW_SEEN, "")))
             style.setNew(NewChanges.unseenAppearance(
                 prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, "")))
-            rotation.setNew(!prefs.getBoolean("rotationSeen", false))
+            rotation.setNew(!prefs.getBoolean(FocusPlayback.SEEN, false))
             saver.setNew(!prefs.getBoolean("screensaverSeen", false))
         }
         refreshNewDots = { updateNewDots() }
@@ -3623,6 +3757,7 @@ class SettingsActivity : Activity() {
                 val card = Wallpapers.playableCards(this).find { it.file == displayedFile }
                 lookMenu(theme, card) { savedTheme ->
                     theme = savedTheme
+                    FocusPlayback.shared.refreshChannels(applicationContext, force = true)
                     style.showAppearance()
                     val message = "Look saved. Generate wallpapers to apply it."
                     setHint(message)
@@ -3650,13 +3785,17 @@ class SettingsActivity : Activity() {
             dialog.open(look, 400)
         }
         rotation.setOnClickListener {
-            prefs.edit().putBoolean("rotationSeen", true).apply()
+            prefs.edit().putBoolean(FocusPlayback.SEEN, true).apply()
             rotation.setNew(false)
             val dialog = Menu("Rotation")
             val panel = dialog.panel
             val amount = ChoiceRow(this, "Batch size", (1..100).toList(), batch, continuous = true) { it.toString() }
             val selectedArtwork = ArtworkSelection.saved(prefs.getString("artworkSelection", null))
             val artwork = ChoiceRow(this, "Backdrops per title", ArtworkSelection.entries, selectedArtwork) { it.label }
+            val following = prefs.getBoolean(FocusPlayback.PREF, false)
+            val follow = ChoiceRow(this, getString(R.string.follow_title), listOf(false, true), following) {
+                if (it) "On" else "Off"
+            }
             val intervals = listOf(10, 30, 60, 360, 0)
             val timer = ChoiceRow(this, "Refresh titles", intervals, prefs.getInt("interval", 10)) { minutes ->
                 when (minutes) {
@@ -3702,6 +3841,36 @@ class SettingsActivity : Activity() {
             }
             row(artwork) { artworkHint() }
             artwork.changed = { setHint(artworkHint()) }
+            row(follow) {
+                getString(if (mode == Mode.SERVER) R.string.follow_server_hint else R.string.follow_title_hint)
+            }
+            val delay = ChoiceRow(this, getString(R.string.focus_delay), FocusPlayback.delays,
+                FocusPlayback.delayMs(this)) { if (it == 0) "Instant" else "$it ms" }
+            row(delay) { getString(R.string.focus_delay_hint) }
+            var options = ChannelOptions.load(prefs)
+            val channels = SettingRow(this).apply {
+                title = "Channels"
+                setIcon(0)
+                setChevron(true)
+            }
+            fun showFocusOptions() {
+                delay.visibility = if (follow.choice) View.VISIBLE else View.GONE
+                channels.visibility = if (follow.choice && Build.VERSION.SDK_INT >= 26) View.VISIBLE else View.GONE
+                if (options.selected.isEmpty()) channels.value = "Off"
+                else channels.setChoices("${options.selected.size} selected", "${options.limit} each")
+            }
+            panel.put(channels, 48)
+            showFocusOptions()
+            follow.changed = { showFocusOptions() }
+            channels.setOnFocusChangeListener { _, focused ->
+                if (focused) setHint(getString(R.string.channels_hint))
+            }
+            channels.setOnClickListener {
+                channelsMenu(dialog, options) {
+                    options = it
+                    showFocusOptions()
+                }
+            }
             val refreshHelp = "How often to fetch a new title for the rotation. Your launcher controls when wallpapers change."
             row(timer) { refreshHelp }
             timer.changed = { setHint(refreshHelp) }
@@ -3710,7 +3879,7 @@ class SettingsActivity : Activity() {
             val familyHelp = "Avoid non-family titles. Allows G, PG, TV-Y, TV-Y7, TV-G and TV-PG."
             row(familyRow) { familyHelp }
             familyRow.changed = { setHint(familyHelp) }
-            dialog.boxScroll(menuBoxHeight(panel.childCount, menuRowCapacity(178, 48), 48))
+            dialog.boxScroll(menuBoxHeight(panel.childCount - 2, menuRowCapacity(178, 48), 48))
             dialog.pin(hint, 42, 4)
             dialog.pin(done, 48, 4)
             val doneHelp = "Save settings. Generate wallpapers to apply artwork changes."
@@ -3718,11 +3887,22 @@ class SettingsActivity : Activity() {
             done.setOnClickListener {
                 val chosenFamily = familyRow.choice
                 val familyChanged = chosenFamily != familyOnly
-                prefs.edit().putInt("interval", timer.choice)
+                options.save(prefs.edit()).putInt("interval", timer.choice)
                     .putString("artworkSelection", artwork.choice.name)
                     .putInt("autoGenerate", autoRow.choice)
+                    .putBoolean(FocusPlayback.PREF, follow.choice)
+                    .putInt(FocusPlayback.DELAY_PREF, delay.choice)
                     .putBoolean("familyOnly", chosenFamily).apply()
                 familyOnly = chosenFamily
+                if (following != follow.choice || familyChanged) {
+                    FocusPlayback.shared.reset()
+                    if (!follow.choice) {
+                        val app = applicationContext
+                        Wallpapers.worker.execute { FocusPlayback.folder(app).deleteRecursively() }
+                    }
+                    Wallpapers.notifyProvider(this)
+                }
+                FocusPlayback.shared.refreshChannels(applicationContext, force = true)
                 dialog.dismiss()
                 if (batch != amount.choice || familyChanged || artwork.choice != selectedArtwork) {
                     batch = amount.choice

@@ -348,7 +348,7 @@ internal fun letterboxdListTitle(html: String, fallback: String): String {
     }
 }
 
-internal class Catalog(private var keys: Credentials) {
+internal class Catalog(private var keys: Credentials, private val focusCalls: FocusCalls? = null) {
     companion object {
         private val client = OkHttpClient.Builder().followRedirects(false)
             .callTimeout(20, TimeUnit.SECONDS).build()
@@ -379,7 +379,7 @@ internal class Catalog(private var keys: Credentials) {
         if (status in 401..403) "Check the provider credentials." else "Provider returned HTTP $status.")
 
     private fun read(request: Request, limit: Long): ByteArray =
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).readResponse(focusCalls) { response ->
             if (response.code in 401..403) throw ProviderHttpError(response.code)
             if (!response.isSuccessful) throw ProviderHttpError(response.code)
             val source = response.body?.source() ?: throw IOException("Empty response.")
@@ -856,6 +856,9 @@ internal class Catalog(private var keys: Credentials) {
     }
 
     fun backdrops(id: TitleId) = backdropPaths(tmdb(id.path, "images"))
+
+    fun focusedTitle(title: FocusedTitle, excluded: Set<String>): TitleId? =
+        title.resolve(tmdb("search/multi", query = mapOf("query" to title.name, "include_adult" to "false")), excluded)
 
     fun details(id: TitleId, look: Look = Look.DEFAULT, includeBackdrops: Boolean = false): Film {
         if (!look.drawsInformation) {

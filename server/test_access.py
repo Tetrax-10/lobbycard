@@ -184,6 +184,8 @@ class AccessTests(unittest.TestCase):
             self.assertEqual(as_device("GET", "/api/themes/list").status_code, 200)
             self.assertEqual(as_device("GET", "/api/auth/devices").status_code, 403)
             self.assertEqual(as_device("POST", "/api/generate").status_code, 403)
+            self.assertEqual(as_device("POST", "/api/render/focus", json={}).status_code, 400)
+            self.assertEqual(self.https("POST", "/api/render/focus", json={}).status_code, 401)
             self.assertEqual(as_device("GET", "/image/missing.jpg").status_code, 404)
             self.assertEqual(self.https("GET", "/image/missing.jpg").status_code, 401)
             devices = self.login()

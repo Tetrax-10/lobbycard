@@ -90,7 +90,7 @@ object Wallpapers {
         }
     }
 
-    private fun notifyProvider(c: Context) {
+    internal fun notifyProvider(c: Context) {
         c.sendBroadcast(Intent(WallpaperProviderContract.ACTION_WALLPAPER_PROVIDER_UPDATED)
             .setPackage("com.spocky.projengmenu")
             .putExtra(WallpaperProviderContract.EXTRA_PROVIDER_ID, c.getString(R.string.plugin_uuid))
@@ -136,7 +136,7 @@ object Wallpapers {
         return intent.toUri(Intent.URI_INTENT_SCHEME)
     }
 
-    private fun downsampleServerImage(file: File) {
+    internal fun downsampleServerImage(file: File) {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, options)
         if (options.outWidth == 1920 && options.outHeight == 1080) return
@@ -149,6 +149,20 @@ object Wallpapers {
                 if (!hd.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("Couldn’t save 1080p image.")
             }
         } finally { hd.recycle() }
+    }
+
+    internal fun requireSpace(dir: File) {
+        if (dir.usableSpace < 100L * 1024 * 1024) throw SourceError("Free up space on this TV.")
+    }
+
+    internal fun validateImage(file: File) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outMimeType != "image/jpeg" || bounds.outWidth !in 1..4096 ||
+            bounds.outHeight !in 1..4096) throw IOException("Invalid wallpaper")
+        val check = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 8 })
+            ?: throw IOException("Unreadable image")
+        check.recycle()
     }
 
     internal fun fetch(c: Context, address: String, theme: Theme, mode: Mode, source: Source,
@@ -185,13 +199,7 @@ object Wallpapers {
         val cards = mutableListOf<CachedCard>()
         val staged = mutableListOf<File>()
         fun stage(title: String, id: String?, action: String?, cert: String, day: String) {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(temp.path, bounds)
-            if (bounds.outMimeType != "image/jpeg" || bounds.outWidth !in 1..4096 ||
-                bounds.outHeight !in 1..4096) throw IOException("Invalid wallpaper")
-            val check = BitmapFactory.decodeFile(temp.path, BitmapFactory.Options().apply { inSampleSize = 8 })
-                ?: throw IOException("Unreadable image")
-            check.recycle()
+            validateImage(temp)
             val target = File(dir, "${UUID.randomUUID()}.jpg")
             if (!temp.renameTo(target)) throw IOException("Could not save wallpaper")
             staged.add(target)
@@ -262,7 +270,7 @@ object Wallpapers {
                     if (card.title in excluded || (familyOnly && !isFamilyRated(card.certification))) continue
                     val cached = reusable[id.artworkKey]?.takeIf { it.availabilityDay == card.availabilityDay }
                     if (cached != null) cards.add(cached) else {
-                        if (dir.usableSpace < 100L * 1024 * 1024) throw SourceError("Free up space on this TV.")
+                        requireSpace(dir)
                         server.download(temp, card)
                         if (size == Resolution.HD) downsampleServerImage(temp)
                         stage(card.title, id.artworkKey, card.action, card.certification, card.availabilityDay)
@@ -300,7 +308,7 @@ object Wallpapers {
                     val cached = reusable.find { it.id == id.artworkKey && it.action == id.action && !it.stale(today) }
                     if (cached != null) cards.add(cached)
                     else {
-                        if (dir.usableSpace < 100L * 1024 * 1024) throw SourceError("Free up space on this TV.")
+                        requireSpace(dir)
                         try {
                             val base = loadFilm(id)
                             val film = if (id.backdrop.isEmpty()) base else base.copy(backdrop = id.backdrop)
@@ -420,6 +428,10 @@ object Wallpapers {
 class WallpaperService : Service() {
     override fun onBind(intent: Intent) = object : IWallpaperProviderService.Stub() {
         override fun getWallpapers(event: Event?): List<Wallpaper> {
+            if (isLauncherCaller(applicationContext)) {
+                FocusPlayback.shared.refreshChannels(applicationContext)
+                FocusPlayback.shared.request(applicationContext, event)?.let { return it }
+            }
             Wallpapers.refreshIfDue(applicationContext)
             val images = Wallpapers.rotation(applicationContext)
             Log.d("Lobbycard", "Provider request: ${event?.javaClass?.simpleName}, count=${images.size}")
@@ -435,10 +447,18 @@ class ArtworkProvider : ContentProvider() {
     override fun onCreate() = true
     override fun getType(uri: Uri) = "image/jpeg"
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        val name = uri.pathSegments.singleOrNull() ?: throw FileNotFoundException()
+        val c = requireNotNull(context)
+        val parts = uri.pathSegments
+        val folder = when {
+            parts.size == 1 -> Wallpapers.folder(c)
+            parts.size == 2 && parts.first() == "focus" && isLauncherCaller(c) &&
+                Wallpapers.prefs(c).getBoolean(FocusPlayback.PREF, false) -> FocusPlayback.folder(c)
+            else -> throw FileNotFoundException()
+        }
+        val name = parts.last()
         if (mode != "r" || !name.matches(Regex("[a-f0-9-]{36}\\.jpg"))) throw FileNotFoundException()
         Log.d("Lobbycard", "Wallpaper opened by $callingPackage")
-        return ParcelFileDescriptor.open(File(Wallpapers.folder(requireNotNull(context)), name),
+        return ParcelFileDescriptor.open(File(folder, name),
             ParcelFileDescriptor.MODE_READ_ONLY)
     }
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
