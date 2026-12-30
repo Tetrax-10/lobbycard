@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">Lobbycard</string>
+    <string name="lists_empty">No available lists found.</string>
+    <string name="checking_list">Checking list…</string>
+    <string name="phone_lists_updated">Lists updated from your phone.</string>
+    <string name="list_address_hint">Check the list address. Use %1$s.</string>
     <string name="backup_providers">Backup providers</string>
     <string name="region_search">Search by country name or code</string>
     <string name="region_no_results">No matching regions. Try another name or code.</string>

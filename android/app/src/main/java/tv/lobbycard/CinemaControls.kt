@@ -209,6 +209,7 @@ internal class ChoiceRow<T>(
     context: Context, title: String, options: List<T>, current: T,
     private val continuous: Boolean = false, insetDp: Int = 0,
     private val sectionSelector: Boolean = false,
+    private val choiceSpaceDp: Int = 0,
     private val format: (T) -> String
 ) : Button(context) {
     private var options = options
@@ -275,7 +276,11 @@ internal class ChoiceRow<T>(
             background = android.graphics.drawable.InsetDrawable(background, 0, px, 0, px)
         }
         val inset = (12 * density).toInt()
-        setPadding(inset, 0, inset, 0)
+        setPadding(inset, 0, inset + (choiceSpaceDp * density).toInt(), 0)
+        if (choiceSpaceDp > 0) {
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         describe()
         setOnClickListener { move(1) }
         setOnKeyListener { _, key, event ->
@@ -322,7 +327,7 @@ internal class ChoiceRow<T>(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val end = (width - paddingRight).toFloat()
+        val end = width - paddingRight + choiceSpaceDp * density
         val adjustable = options.size > 1
         val focused = isFocused || isPressed
         ink.typeface = typeface

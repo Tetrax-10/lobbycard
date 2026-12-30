@@ -168,7 +168,7 @@ object Wallpapers {
     internal fun fetch(c: Context, address: String, theme: Theme, mode: Mode, source: Source,
                        size: Resolution = Resolution.UHD, limit: Int = 1, automatic: Boolean = false,
                        media: MediaFilter = MediaFilter.BOTH, ready: Set<String>? = null,
-                       updateDates: Boolean = false,
+                       updateDates: Boolean = false, selectedList: LibraryList? = null,
                        progress: (Int) -> Unit = {}): Int {
         require(limit in 1..100)
         val dir = folder(c).apply { mkdirs() }
@@ -178,8 +178,9 @@ object Wallpapers {
         val artwork = ArtworkSelection.saved(before["artworkSelection"] as? String)
         val familyOnly = saved.getBoolean("familyOnly", false)
         val excluded = saved.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
-        val sourceDetail = if (source == Source.LETTERBOXD_LIST)
-            saved.getString("letterboxdList", "").orEmpty() else ""
+        // Scheduled generation and in-flight server jobs use the last accepted selection.
+        val list = if (source.custom) selectedList ?: LibraryList.applied(saved, source) else null
+        val sourceDetail = list?.json()?.toString().orEmpty()
         // Imports belong to the accepted job, even if the user edits Look during sync.
         val today = java.time.LocalDate.now().toString()
         val look = Look.parse(before[when {
@@ -213,7 +214,7 @@ object Wallpapers {
             fun loadTitles(count: Int): Pair<Catalog, List<TitleId>> {
                 if (!Vault.configured(c)) throw SourceError("Set up TMDB first.")
                 val catalog = Catalog(Vault.load(c))
-                val pool = catalog.titles(c, source, count, media, look)
+                val pool = catalog.titles(c, source, count, media, look, list)
                 if (pool.isEmpty()) throw SourceError("No eligible titles in ${source.display}.")
                 return catalog to pool
             }
@@ -236,9 +237,7 @@ object Wallpapers {
                     }
                     if (stop) throw SourceError("Cancelled. Previous wallpapers kept.")
                     if (pool.isEmpty()) throw SourceError("No artwork available. Try another source.")
-                    val label = if (source == Source.LETTERBOXD_LIST)
-                        "Letterboxd ${LetterboxdLists.active(c)?.title ?: source.label}" else source.display
-                    val job = server.generate(pool, "$label · ${media.labelFor(source.provider)}")
+                    val job = server.generate(pool, "${source.display} · ${media.labelFor(source.provider)}")
                     val paths = org.json.JSONObject().apply { pool.forEach { put(it.artworkKey, it.action.orEmpty()) } }
                     val now = System.currentTimeMillis()
                     saved.edit().putString("mode", mode.name).putString("address", address)

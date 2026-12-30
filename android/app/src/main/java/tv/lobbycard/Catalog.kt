@@ -411,7 +411,8 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
                      query: Map<String, String> = emptyMap()): JSONObject =
         JSONObject(read(tmdbRequest(path, append, page, query), 4L * 1024 * 1024).decodeToString())
 
-    private fun tmdbTitles(source: Source, media: MediaFilter, count: Int, look: Look): List<TitleId> {
+    private fun tmdbTitles(source: Source, media: MediaFilter, count: Int, look: Look,
+                           discover: Discover? = null): List<TitleId> {
         val today = LocalDate.now()
         val pool = linkedSetOf<TitleId>()
         val kinds = buildList {
@@ -425,13 +426,15 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
                 Source.TMDB_TOP_RATED -> if (movie) "movie/top_rated" else "tv/top_rated"
                 Source.TMDB_IN_CINEMAS -> if (movie) "movie/now_playing" else "tv/airing_today"
                 Source.TMDB_UPCOMING -> if (movie) "movie/upcoming" else "discover/tv"
+                Source.TMDB_DISCOVER -> if (movie) "discover/movie" else "discover/tv"
                 else -> continue
             }
-            val allowUnreleased = source == Source.TMDB_UPCOMING
+            val allowUnreleased = source == Source.TMDB_UPCOMING || discover != null
             val part = linkedSetOf<TitleId>()
             var page = 1
             do {
                 val query = when {
+                    discover != null -> discover.query()
                     !movie && source == Source.TMDB_UPCOMING -> mapOf("first_air_date.gte" to today.toString(),
                         "first_air_date.lte" to today.plusDays(90).toString(), "sort_by" to "popularity.desc")
                     movie && source in listOf(Source.TMDB_UPCOMING, Source.TMDB_IN_CINEMAS) ->
@@ -719,7 +722,7 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
         return out
     }
 
-    private fun letterboxdTitles(c: android.content.Context, source: Source, media: MediaFilter): List<TitleId> {
+    private fun letterboxdTitles(c: Context, source: Source, media: MediaFilter, selected: LibraryList?): List<TitleId> {
         return when (source) {
             Source.LETTERBOXD_DIARY -> {
                 val user = letterboxdUsername()
@@ -735,7 +738,7 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
             Source.LETTERBOXD_TOP -> letterboxdResolve(
                 letterboxdRead(LetterboxdLists.TOP_500_PATH + "/", "text/html,application/xhtml+xml"), media)
             Source.LETTERBOXD_LIST -> {
-                val list = Wallpapers.prefs(c).getString("letterboxdList", "").orEmpty().trim('/')
+                val list = selected?.key ?: Wallpapers.prefs(c).getString("letterboxdList", "").orEmpty().trim('/')
                 val parts = list.split('/')
                 if (parts.size != 3 || parts[1] != "list" ||
                     !parts[0].matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
@@ -804,9 +807,63 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
         return plex.titles(account, media, source == Source.PLEX_RECENT)
     }
 
+    private fun listAccount(c: Context, source: Source): Account {
+        val account = keys.account(source) ?: throw SourceError("Connect ${source.provider} first.")
+        if (source == Source.SIMKL_CUSTOM && (account.issuer != Activation.simklIssuer || account.refresh.isEmpty()))
+            throw SourceError("Please reconnect Simkl with AUTH V2.")
+        return when (source) {
+            Source.TRAKT_CUSTOM, Source.SIMKL_CUSTOM, Source.WETRAKR_CUSTOM -> activeAccount(c, source, account)
+            else -> account
+        }
+    }
+
+    private fun lists(account: Account) = ProviderLists(account) { read(it, 16L * 1024 * 1024).decodeToString() }
+
+    fun accountLists(c: Context, source: Source, section: ListSection): List<LibraryList> {
+        val account = listAccount(c, source)
+        return when (source) {
+            Source.LETTERBOXD_LIST -> letterboxdLists().map {
+                LibraryList(it.path, it.title, LetterboxdLists.media(c, it.path))
+            }
+            Source.MDBLIST_CUSTOM -> lists(account).mdbLists(section == ListSection.LIKED)
+            Source.TRAKT_CUSTOM -> lists(account).traktLists(section == ListSection.LIKED)
+            Source.SIMKL_CUSTOM -> lists(account).simklLists()
+            Source.WETRAKR_CUSTOM -> WeTrakrApi().lists(account, section)
+            Source.PLEX_LIST -> plex.lists(account, section == ListSection.PLAYLISTS)
+            Source.JELLYFIN_LIST -> jellyfin.lists(account, section == ListSection.PLAYLISTS)
+            else -> emptyList()
+        }
+    }
+
+    private fun listTitles(c: Context, source: Source, key: String, media: MediaFilter,
+                           count: Int, look: Look): List<TitleId> {
+        val account = if (source == Source.TRAKT_CUSTOM && !key.startsWith("me/") && keys.trakt == null)
+            Account(traktClient(c), "") else listAccount(c, source)
+        val items = when (source) {
+            Source.TMDB_LIST -> tmdbListItems(key, media, count) { path, page -> tmdb(path, page = page) }
+            Source.TMDB_DISCOVER -> {
+                val filters = Discover.read(key)
+                tmdbTitles(source, filters.media, count, look, filters)
+            }
+            Source.MDBLIST_CUSTOM -> lists(account).mdbItems(key)
+            Source.TRAKT_CUSTOM -> lists(account).traktItems(key)
+            Source.SIMKL_CUSTOM -> lists(account).simklItems(key)
+            Source.WETRAKR_CUSTOM -> WeTrakrApi().listItems(account, key)
+            Source.PLEX_LIST -> plex.listItems(account, key)
+            Source.JELLYFIN_LIST -> jellyfin.library(account, key)
+            else -> throw SourceError("Choose a list.")
+        }
+        return filterMedia(items, media)
+    }
+
     fun titles(c: android.content.Context, source: Source, count: Int = 1,
-               media: MediaFilter = MediaFilter.BOTH, look: Look = Look.DEFAULT): List<TitleId> {
+               media: MediaFilter = MediaFilter.BOTH, look: Look = Look.DEFAULT,
+               list: LibraryList? = null): List<TitleId> {
         val found = when (source) {
+            Source.TMDB_LIST, Source.TMDB_DISCOVER, Source.MDBLIST_CUSTOM, Source.TRAKT_CUSTOM,
+            Source.SIMKL_CUSTOM, Source.WETRAKR_CUSTOM, Source.PLEX_LIST, Source.JELLYFIN_LIST ->
+                listTitles(c, source, list?.key ?: throw SourceError("Select a ${source.provider} list first."),
+                    media, count, look)
             Source.TRENDING, Source.TMDB_POPULAR, Source.TMDB_TOP_RATED,
             Source.TMDB_IN_CINEMAS, Source.TMDB_UPCOMING -> tmdbTitles(source, media, count, look)
             Source.TRAKT_TRENDING, Source.TRAKT_POPULAR, Source.TRAKT_IN_CINEMAS,
@@ -825,7 +882,7 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
             Source.WETRAKR_WAITING, Source.WETRAKR_PLANNING, Source.WETRAKR_WATCHED ->
                 wetrakrTitles(c, source, media)
             Source.LETTERBOXD_DIARY, Source.LETTERBOXD_WATCHLIST, Source.LETTERBOXD_POPULAR,
-            Source.LETTERBOXD_TOP, Source.LETTERBOXD_LIST -> letterboxdTitles(c, source, media)
+            Source.LETTERBOXD_TOP, Source.LETTERBOXD_LIST -> letterboxdTitles(c, source, media, list)
             Source.PLEX_LIBRARY, Source.PLEX_RECENT -> plexTitles(source, media)
         }
         return found.distinctBy { it.path to it.action }.shuffled()

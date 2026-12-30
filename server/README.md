@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.6.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.6.1** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.6.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.6.1` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.6.0
+    image: ghcr.io/prsmstudio/lobbycard:1.6.1
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -116,7 +116,10 @@ Version 1.2.2 added `supportsBoxStyle` to `/api/status`. Update to 1.3.0
 for the improved Liquid glass finish and consistent tint across each row.
 The default frosted look remains compatible with the 1.2.1 image.
 
-Version 1.6.0 adds `supportsFocusedTitle` to `/api/status`. To prepare
+The TV resolves [custom lists](../android/README.md#custom-lists) to title IDs
+before sending a render request. No server upgrade is required for this feature.
+
+Version 1.6.0 added `supportsFocusedTitle` to `/api/status`. To prepare
 wallpapers for Projectivy channels or follow the highlighted movie or series,
 see [Follow focused title](../android/README.md#follow-focused-title).
 
@@ -140,7 +143,7 @@ built-in authentication and HTTPS proxy described under
 
 ## Secure remote access (VPS)
 
-Lobbycard 1.6.0 can be exposed through a domain name with HTTPS, admin sign-in
+Lobbycard can be exposed through a domain name with HTTPS, admin sign-in
 and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
 existing unauthenticated LAN behavior.
 

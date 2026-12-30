@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.6.0** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.6.1** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.6.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.6.0/lobbycard-1.6.0.apk)
+Download the signed universal [lobbycard-1.6.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.6.1/lobbycard-1.6.1.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.6.0.apk
+adb install -r lobbycard-1.6.1.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.6.0 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.6.1 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -205,10 +205,10 @@ the service may still require renewed access.
   account, whose refresh tokens rotate automatically.
 - **Letterboxd:** Set a public username to read Recent diary from the public RSS
   feed, the Watchlist, and the member's public lists. Popular this week works
-  without a username. Official lists include six curated Letterboxd lists (Top
+  without a username. In **My lists**, choose **Official lists** for six curated Letterboxd lists (Top
   500, Top 250 fans, Top 250 animated, Top 250 miniseries, movies everyone
-  should watch, and four favorites interviews), and My lists adds custom list
-  URLs. Open My lists and scan the QR code to manage lists from a phone on the
+  should watch, and four favorites interviews), or **Add public list** for a custom
+  URL. Scan the QR code in **My lists** to manage lists from a phone on the
   same Wi-Fi network. Entries are matched on TMDB; films count as Movies and any
   television match as Mini Series, the series option shown for Letterboxd.
   Letterboxd offers no official account list API for this use.
@@ -233,6 +233,52 @@ History covers the last 30 days. Watchlists have no watch-date cutoff. Tracking
 sources require TMDB IDs and available artwork. Changing source or the
 Movies/TV series/Both choice starts a new rotation after a successful render.
 Removing access leaves the cached wallpapers available.
+
+### Custom lists
+
+Open **Library** and choose a service. Connect the account first for private
+lists. Use **Add public list** to enter a supported URL or ID with the TV
+keyboard. You can give the list a short name. Choose Movies, TV series or
+Both with Left/Right, then select the list and **Generate** to apply it.
+
+For easier typing, scan **Manage on phone** in the service’s list menu with
+a phone on the same trusted network. Keep that menu open. Paste a public link,
+browse available account lists, or create and edit a TMDB Discover search.
+Choose **Save on TV** and the shortcut appears on the TV. Select it with the
+remote and generate to apply. Each new provider’s QR link grants access to
+  that menu over local HTTP until you leave it. Anyone with the link can manage
+its shortcuts while it’s open. Account credentials stay on the TV.
+
+- **MDBList → My lists:** Add an [MDBList public link](https://mdblist.com/lists/vladskz/latest-movies-releases)
+  or numeric list ID, or browse your own, shared and liked lists. Requires
+  the MDBList API key saved on the TV.
+- **TMDB → Public lists:** Enter a `themoviedb.org/list/…` link or list ID.
+- **TMDB → Discover:** Create, edit and save a movie or TV search. Choose
+  genre and sort order, then optionally enter original language (`en`),
+  country of origin (`GB`), release or first-air dates (`YYYY` or
+  `YYYY-MM-DD`), minimum rating and vote count. Movies also support a
+  certification and its country. Sorting selects the pool of candidates;
+  Lobbycard shuffles the wallpaper rotation.
+- **Trakt → My lists:** Add a `trakt.tv/users/…/lists/…` link. Connect
+  Trakt for personal and liked lists.
+- **Simkl → My lists:** Browse personal, followed and collaborative lists
+  or enter a list ID. Simkl requires PRO or VIP for custom lists.
+- **WeTrakr → My lists:** Browse personal, liked and unlocked followed
+  lists, or enter a public list ID. Followed lists require WeTrakr VIP.
+- **Plex or Jellyfin → Collections & playlists:** Choose a collection or
+  video playlist. Episodes use their parent series when it can be identified.
+- **Letterboxd → My lists:** Add a public link, browse the six official lists
+  or choose **Browse my lists** with a saved username. The phone and TV both
+  offer Movies, Mini Series and Both. Scan a fresh QR code to replace an older
+  bookmarked phone address.
+
+Each selection saves a shortcut on this TV. Removing a shortcut leaves the
+original list and current rotation intact. Manual generation and scheduled
+auto-generation read the selected list again. Both Standalone and Server
+mode select titles on the TV, using the existing batch size and artwork
+filters. No server upgrade is needed for custom lists. The rendering server
+receives the selected title IDs and rendering settings. The phone page reads
+list names and search settings from the TV.
 
 ### Connect by phone
 

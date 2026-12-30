@@ -56,7 +56,6 @@ private fun Activity.showFile(image: ImageView, file: File, displayWidth: Int) {
 }
 
 class SettingsActivity : Activity() {
-    private var refreshListsUi: (() -> Unit)? = null
     private val inter by lazy { bundledFont(R.font.inter_medium) }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -356,27 +355,10 @@ class SettingsActivity : Activity() {
     private val providerNames get() = Source.entries.map { it.provider }.distinct()
     private fun sourcesFor(provider: String) = Source.entries.filter { it.provider == provider }
     private fun sourceFor(provider: String) = sourcesFor(provider).first()
-    private fun sourceLabel(source: Source): String =
-        if (source == Source.LETTERBOXD_LIST)
-            Wallpapers.prefs(this).getString("letterboxdListTitle", "").orEmpty().ifBlank { "Letterboxd list" }
-        else source.label
+    private val selectedLists = mutableMapOf<Source, LibraryList>()
+    private fun sourceLabel(source: Source): String = selectedLists[source]?.title ?: source.label
     private fun mediaOptions(provider: String) =
         MediaFilter.entries.joinToString(", ") { it.labelFor(provider) }
-
-    private fun loadLetterboxdLists(callback: (List<LetterboxdListRef>) -> Unit) {
-        Wallpapers.worker.execute {
-            val lists = runCatching {
-                val c = applicationContext
-                if (!Vault.configured(c)) emptyList() else {
-                    val keys = Vault.load(c)
-                    if (keys.letterboxd == null) emptyList() else Catalog(keys).letterboxdLists()
-                }
-            }.onFailure {
-                android.util.Log.w("Lobbycard", "Letterboxd lists failed: ${it.javaClass.simpleName} ${it.message}")
-            }.getOrDefault(emptyList())
-            runOnUiThread { if (!isDestroyed) callback(lists) }
-        }
-    }
 
     private fun accountState(provider: String, saved: Boolean) = if (!saved) when (provider) {
         "TMDB" -> "Set up"
@@ -495,10 +477,46 @@ class SettingsActivity : Activity() {
             var listRows = 0
             val listHint = navHint("← → Choose ${mediaOptions(provider)}. OK selects the list.")
             val navigationHint = navHint("OK  Open lists")
-            val lists = sourcesFor(provider).filter {
-                it != Source.LETTERBOXD_LIST && it != Source.LETTERBOXD_TOP
-            }
+            val lists = sourcesFor(provider).filter { it != Source.LETTERBOXD_TOP }
             for (source in lists) {
+                if (source.custom) {
+                    val row = navigation().apply {
+                        text = boxed(source.label, selectedLists[source]?.title?.take(25) ?: when (source) {
+                            Source.TMDB_LIST -> "Add by URL"
+                            Source.TMDB_DISCOVER -> "Custom filters"
+                            Source.MDBLIST_CUSTOM, Source.LETTERBOXD_LIST -> "Public & personal"
+                            Source.SIMKL_CUSTOM -> "PRO / VIP"
+                            else -> "Browse"
+                        })
+                        textSize = 14f
+                        setSingleLine()
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        icons(providerIcon(provider), R.drawable.arrow_right)
+                    }
+                    val canOpen = when (source) {
+                        Source.TMDB_LIST, Source.TMDB_DISCOVER, Source.LETTERBOXD_LIST -> true
+                        Source.TRAKT_CUSTOM -> available
+                        else -> available && connected
+                    }
+                    if (!canOpen) {
+                        locked++
+                        row.isEnabled = false
+                        row.isFocusable = false
+                        row.alpha = 0.38f
+                    } else {
+                        if (!focusAccount && source == current) initial = row
+                        row.setOnFocusChangeListener { _, focused -> if (focused) hint.text = navigationHint }
+                        row.setOnClickListener {
+                            dialog.dismiss()
+                            libraryLists(source, connected, select) {
+                                providerMenu(provider, current, currentMedia, select, back = back)
+                            }
+                        }
+                    }
+                    panel.put(row, 48, 6)
+                    listRows++
+                    continue
+                }
                 val rowAvailable = available && (!source.requiresAccount || connected)
                 val stored = runCatching {
                     MediaFilter.valueOf(Wallpapers.prefs(this@SettingsActivity)
@@ -531,64 +549,6 @@ class SettingsActivity : Activity() {
                 panel.put(row, 48, 6)
                 listRows++
             }
-            if (provider == "Letterboxd") {
-                val activeList = LetterboxdLists.active(this@SettingsActivity)
-                val officialNow = LetterboxdLists.official(this@SettingsActivity)
-                val selectedOfficial = current == Source.LETTERBOXD_LIST && activeList != null &&
-                    officialNow.any { it.path == activeList.path }
-                val selectedMine = current == Source.LETTERBOXD_LIST && activeList != null &&
-                    !selectedOfficial
-                val officialRow = navigation().apply {
-                    textSize = 14f
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    text = boxed("Official lists",
-                        if (selectedOfficial) activeList.title else "${officialNow.size} lists")
-                    icons(R.drawable.service_letterboxd, R.drawable.arrow_right)
-                }
-                val addedCount = LetterboxdLists.custom(this@SettingsActivity).size
-                val myRow = navigation().apply {
-                    textSize = 14f
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    text = boxed("My lists", when {
-                        selectedMine -> activeList.title
-                        addedCount > 0 -> "$addedCount added"
-                        else -> "Add by URL"
-                    })
-                    icons(R.drawable.service_letterboxd, R.drawable.arrow_right)
-                }
-                if (!available) {
-                    officialRow.isEnabled = false; myRow.isEnabled = false
-                    officialRow.alpha = 0.38f; myRow.alpha = 0.38f
-                } else {
-                    officialRow.setOnFocusChangeListener { _, focused ->
-                        if (focused) hint.text = navigationHint
-                    }
-                    myRow.setOnFocusChangeListener { _, focused ->
-                        if (focused) hint.text = navigationHint
-                    }
-                    if (selectedOfficial && !focusAccount) initial = officialRow
-                    if (selectedMine && !focusAccount) initial = myRow
-                    officialRow.setOnClickListener {
-                        dialog.onBack = null
-                        dialog.dismiss()
-                        officialListsMenu(current, currentMedia, select) {
-                            providerMenu(provider, current, currentMedia, select, back = back)
-                        }
-                    }
-                    myRow.setOnClickListener {
-                        dialog.onBack = null
-                        dialog.dismiss()
-                        myListsMenu(current, currentMedia, connected, select) {
-                            providerMenu(provider, current, currentMedia, select, back = back)
-                        }
-                    }
-                }
-                panel.put(officialRow, 48, 6)
-                panel.put(myRow, 48, 6)
-                listRows += 2
-            }
             val defaultHint = if (locked > 0)
                 "Greyed lists need $provider access. Connect above or from Manage accounts."
             else "← → Choose ${mediaOptions(provider)}. OK selects the list."
@@ -599,167 +559,312 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /** Select from Letterboxd's cached official list feed, refreshing it in the background. */
-    private fun officialListsMenu(current: Source, currentMedia: MediaFilter,
-                                  select: (Source, MediaFilter) -> Unit, back: () -> Unit) {
-        val dialog = Menu("Official lists")
+    private fun listField(hintText: String, value: String = "") = EditText(this).apply {
+        typeface = inter
+        textSize = 14f
+        setTextColor(white)
+        setHintTextColor(muted)
+        hint = hintText
+        setSingleLine()
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        Cinema.field(this)
+        setText(value)
+        setSelectAllOnFocus(true)
+    }
+
+    private fun libraryLists(source: Source, connected: Boolean, select: (Source, MediaFilter) -> Unit, back: () -> Unit) {
+        val prefs = Wallpapers.prefs(this)
+        var saved = LibraryList.saved(prefs, source)
+        val active = selectedLists[source]
+        val discover = source == Source.TMDB_DISCOVER
+        val library = source == Source.PLEX_LIST || source == Source.JELLYFIN_LIST
+        val dialog = Menu(if (discover) "TMDB Discover" else "${source.provider} lists")
         dialog.onBack = back
-        val panel = dialog.panel
-        val hint = label("", 12, muted)
-        val listHint = navHint("← → Choose ${mediaOptions("Letterboxd")}. OK selects the list.")
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(rows, LinearLayout.LayoutParams(-1, -2))
+        val hint = label("", 12, muted).apply { maxLines = 2 }
         var initial: View? = null
-        fun fill(lists: List<LetterboxdList>, focus: Boolean) {
-            rows.removeAllViews()
-            initial = null
-            val active = if (current == Source.LETTERBOXD_LIST) LetterboxdLists.active(this) else null
-            for (list in lists) {
-                val selected = active?.path == list.path
-                val saved = LetterboxdLists.media(this, list.path)
-                val row = ChoiceRow(this, list.title, MediaFilter.entries, saved) {
-                    it.labelFor("Letterboxd")
-                }
-                row.textSize = 14f
-                row.setOnFocusChangeListener { _, focused -> if (focused) hint.text = listHint }
-                row.changed = { hint.text = listHint }
-                row.setOnClickListener {
-                    val chosen = row.choice
-                    LetterboxdLists.setMedia(this, list.path, chosen)
-                    LetterboxdLists.select(this, list)
-                    dialog.onBack = null
-                    dialog.dismiss()
-                    select(Source.LETTERBOXD_LIST, chosen)
-                }
-                rows.addView(row, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
-                if (selected) initial = row
-            }
-            dialog.boxScroll(menuBoxHeight(lists.size, menuRowCapacity(130)))
-            if (initial == null) initial = rows.getChildAt(0)
-            if (focus) initial?.requestFocus()
+        fun reopen() = libraryLists(source, connected, select, back)
+        fun choose(item: LibraryList) {
+            LibraryList.update(prefs, source, item)
+            selectedLists[source] = item
+            select(source, item.media)
         }
-        fill(LetterboxdLists.official(this), false)
-        dialog.pin(hint, 40, 10)
-        dialog.open(initial, 480)
-        val age = System.currentTimeMillis() - LetterboxdLists.officialUpdatedAt(this)
-        if (age < 0 || age > 24 * 3600_000L) {
+        fun listRow(item: LibraryList, parent: Menu, footer: TextView): View {
+            val selected = active?.key == item.key
+            val media = saved.firstOrNull { it.key == item.key }?.media ?: item.media
+            val options = if (discover) listOf(media) else MediaFilter.entries
+            return ChoiceRow(this, (if (selected) "✓  " else "") + item.title,
+                options, media, choiceSpaceDp = 86) { it.labelFor(source.provider) }.apply {
+                textSize = 14f
+                setOnFocusChangeListener { _, focused ->
+                    if (focused) {
+                        parent.alignListEdge(this)
+                        footer.text = if (discover) "OK  Select ${item.title}"
+                            else "← → Choose ${mediaOptions(source.provider)}. OK selects ${item.title}."
+                    }
+                }
+                setOnClickListener {
+                    parent.dismiss()
+                    choose(item.copy(media = choice))
+                }
+            }
+        }
+        fun action(name: String, help: String, click: () -> Unit) {
+            val row = navigation().apply {
+                text = name
+                icons(providerIcon(source.provider), R.drawable.arrow_right)
+                setOnFocusChangeListener { _, focused -> if (focused) hint.text = help }
+                setOnClickListener { click() }
+            }
+            dialog.panel.put(row, 48, 6)
+            if (initial == null) initial = row
+        }
+        fun browse(section: ListSection) {
+            val page = Menu(section.label)
+            page.onBack = ::reopen
+            val footer = label("Loading ${source.provider} lists…", 12, muted).apply { maxLines = 2 }
+            val close = button("Back").apply { setOnClickListener { page.goBack() } }
+            page.boxScroll(menuBoxHeight(6, menuRowCapacity(196)))
+            page.pin(footer, 40, 8)
+            page.pin(close, 46, 6)
+            dialog.dismiss()
+            page.open(close, 490)
             Wallpapers.worker.execute {
-                val fresh = runCatching {
-                    val c = applicationContext
-                    if (!Vault.configured(c)) emptyList() else Catalog(Vault.load(c)).officialLetterboxdLists()
-                }.onFailure {
-                    android.util.Log.w("Lobbycard", "Official lists refresh failed: ${it.javaClass.simpleName}")
-                }.getOrDefault(emptyList())
-                if (fresh.isNotEmpty()) {
-                    LetterboxdLists.saveOfficial(applicationContext, fresh)
-                    runOnUiThread {
-                        if (!isDestroyed && dialog.isShowing) fill(LetterboxdLists.official(applicationContext), true)
+                val result = runCatching {
+                    source.browseLists(applicationContext, section)
+                }
+                runOnUiThread {
+                    if (isDestroyed || !page.isShowing) return@runOnUiThread
+                    result.onSuccess { entries ->
+                        if (entries.isEmpty()) footer.setText(R.string.lists_empty)
+                        var preferred: View? = null
+                        for (item in entries) {
+                            val row = listRow(item, page, footer)
+                            page.panel.put(row, 48, 6)
+                            if (preferred == null || active?.key == item.key) preferred = row
+                        }
+                        preferred?.requestFocus()
+                    }.onFailure {
+                        android.util.Log.w("Lobbycard", "${source.provider} lists failed: ${it.javaClass.simpleName}")
+                        footer.text = (it as? SourceError)?.message ?: "Couldn’t load lists. Check your account and Wi-Fi."
                     }
                 }
             }
         }
+        if (discover) {
+            action("Create a list", "Filter movies or TV series and save the search on this TV.") {
+                dialog.dismiss()
+                discoverForm(null, ::choose, ::reopen)
+            }
+        } else {
+            if (!library) action("Add public list", when (source) {
+                Source.SIMKL_CUSTOM -> "Enter a list ID. Simkl requires PRO or VIP."
+                Source.WETRAKR_CUSTOM -> "Enter a public WeTrakr list ID."
+                else -> "Paste a ${source.provider} list link using your TV keyboard."
+            }) {
+                dialog.dismiss()
+                listLinkForm(source, ::choose, ::reopen)
+            }
+            for (section in source.sections(connected)) {
+                val help = when {
+                    section == ListSection.OFFICIAL -> "Browse six curated Letterboxd lists."
+                    source == Source.SIMKL_CUSTOM -> "Your own and followed lists · Simkl PRO or VIP"
+                    section == ListSection.FOLLOWED -> "Followed lists require WeTrakr VIP."
+                    else -> "Browse ${source.provider} on your connected account."
+                }
+                action(section.label, help) { browse(section) }
+            }
+        }
+        val fixedRows = dialog.panel.childCount
+        fun showSaved() {
+            dialog.panel.removeViews(fixedRows, dialog.panel.childCount - fixedRows)
+            if (saved.isEmpty()) return
+            dialog.panel.put(section("Saved on this TV"), 26, 8)
+            for (item in saved) {
+                val row = listRow(item, dialog, hint)
+                dialog.panel.put(row, 48, 6)
+                if (item.key == active?.key) initial = row
+            }
+            if (discover) action("Edit a list", "Change a saved Discover search.") {
+                dialog.dismiss()
+                savedListPicker("Edit a list", saved, ::reopen) { old ->
+                    discoverForm(old, { item ->
+                        LibraryList.update(prefs, source, item, old.key)
+                        selectedLists[source] = item
+                        select(source, item.media)
+                    }, ::reopen)
+                }
+            }
+            action("Remove a list", "Remove a shortcut from this TV. Your rotation stays as it is.") {
+                dialog.dismiss()
+                savedListPicker("Remove from this TV", saved, ::reopen) { item ->
+                    LibraryList.update(prefs, source, null, item.key)
+                    reopen()
+                }
+            }
+        }
+        showSaved()
+        val session = PhoneLists(source, connected) {
+            runOnUiThread {
+                if (!isDestroyed && dialog.isShowing) {
+                    saved = LibraryList.saved(prefs, source)
+                    showSaved()
+                    val first = if (saved.isEmpty()) 0 else fixedRows + 1
+                    dialog.panel.getChildAt(first)?.requestFocus()
+                    hint.setText(R.string.phone_lists_updated)
+                }
+            }
+        }
+        val address = ListWebServer.openPhone(session)
+        dialog.setOnDismissListener { ListWebServer.closePhone(session) }
+        dialog.pinTop(phoneCard(dialog, address, if (discover) "TMDB Discover" else "${source.provider} lists"), 150, 6)
+        dialog.top.setPadding(0, 0, 0, dp(8))
+        dialog.boxScroll(menuBoxHeight(4, menuRowCapacity(310)))
+        dialog.pin(hint, 40, 8)
+        dialog.open(initial, 490)
+    }
+
+    private fun savedListPicker(title: String, items: List<LibraryList>, back: () -> Unit, pick: (LibraryList) -> Unit) {
+        val dialog = Menu(title)
+        dialog.onBack = back
+        for (item in items) dialog.panel.put(button(shortenListTitle(item.title)).apply {
+            setOnClickListener { dialog.dismiss(); pick(item) }
+        }, 48, 6)
+        dialog.boxScroll(menuBoxHeight(items.size, menuRowCapacity(100)))
+        dialog.open(dialog.panel.getChildAt(0), 460)
+    }
+
+    private fun listLinkForm(source: Source, choose: (LibraryList) -> Unit, back: () -> Unit) {
+        val dialog = Menu("Add ${source.provider} list")
+        dialog.onBack = back
+        val example = source.listExample
+        val link = listField(example).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val title = listField("List name (optional)")
+        val media = ChoiceRow(this, "Include", MediaFilter.entries, MediaFilter.BOTH) { it.labelFor(source.provider) }
+        dialog.panel.put(link, 48, 8)
+        dialog.panel.put(title, 48, 6)
+        dialog.panel.put(media, 48, 6)
+        val hint = label("Lobbycard fetches the latest titles when you generate.", 12, muted)
+        dialog.pin(hint, 40, 8)
+        dialog.pin(button("Save & select").apply {
+            setOnClickListener {
+                val url = link.text.toString().trim()
+                val name = title.text.toString()
+                val choice = media.choice
+                isEnabled = false
+                hint.setText(R.string.checking_list)
+                Wallpapers.worker.execute {
+                    val result = runCatching { source.resolveLink(applicationContext, url, name, choice) }
+                    runOnUiThread {
+                        if (isDestroyed || !dialog.isShowing) return@runOnUiThread
+                        isEnabled = true
+                        result.onSuccess { item ->
+                            dialog.dismiss()
+                            choose(item)
+                        }.onFailure { error ->
+                            hint.text = (error as? SourceError)?.message ?: getString(R.string.list_address_hint, example)
+                            link.requestFocus()
+                        }
+                    }
+                }
+            }
+        }, 48)
+        dialog.open(link, 490)
+    }
+
+    private fun discoverForm(old: LibraryList?, choose: (LibraryList) -> Unit, back: () -> Unit) {
+        val previous = old?.let { Discover.read(it.key) }
+        val dialog = Menu("TMDB Discover")
+        dialog.onBack = back
+        val panel = dialog.panel
+        fun field(name: String, example: String, value: String?): EditText {
+            val input = listField(example, value.orEmpty())
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(label(name, 14).apply { setPadding(dp(12), 0, 0, 0) }, dp(196), dp(48))
+                addView(input, LinearLayout.LayoutParams(0, dp(46), 1f))
+            }
+            panel.put(row, 48, 6)
+            return input
+        }
+        val title = field("List name", "Optional", old?.title)
+        val kind = ChoiceRow(this, "Media", listOf(true, false), previous?.movie ?: true) {
+            if (it) "Movies" else "TV series"
+        }
+        panel.put(kind, 48, 6)
+        val sort = ChoiceRow(this, "Sort by", Discover.sorts, previous?.sort ?: Discover.sorts.first()) { it }
+        panel.put(sort, 48, 6)
+        fun genre(movie: Boolean) = ChoiceRow(this, "Genre", Discover.genres(movie).keys.toList(),
+            previous?.genre ?: "Any") { it }.also { panel.put(it, 48, 6) }
+        val movieGenre = genre(true)
+        val tvGenre = genre(false)
+        val language = field("Original language", "Any · e.g. en", previous?.language)
+        val country = field("Country of origin", "Any · e.g. GB", previous?.country)
+        val from = field("Released from", "YYYY or YYYY-MM-DD", previous?.from)
+        val until = field("Released through", "YYYY or YYYY-MM-DD", previous?.until)
+        val rating = field("Minimum rating", "0–10", previous?.score)
+        val votes = field("Minimum votes", "Any · e.g. 500", previous?.votes)
+        val cert = field("Certification", "Any · e.g. PG-13", previous?.certification)
+        val region = field("Certification country", "e.g. US", previous?.region ?: "US")
+        fun update() {
+            movieGenre.visibility = if (kind.choice) View.VISIBLE else View.GONE
+            tvGenre.visibility = if (kind.choice) View.GONE else View.VISIBLE
+            (cert.parent as View).visibility = movieGenre.visibility
+            (region.parent as View).visibility = movieGenre.visibility
+        }
+        kind.changed = ::update
+        update()
+        val hint = label("Leave filters blank for any value. Dates use release or first air date.", 12, muted)
+        dialog.pin(hint, 36, 6)
+        fun EditText.value() = text.toString().trim()
+        dialog.pin(button("Save & select").apply {
+            setOnClickListener {
+                val filters = Discover(kind.choice, (if (kind.choice) movieGenre else tvGenre).choice,
+                    sort.choice, language.value(), country.value(), from.value(), until.value(), rating.value(),
+                    votes.value(), if (kind.choice) cert.value() else "", if (kind.choice) region.value() else "")
+                val item = try { filters.asList(title.value()) } catch (error: SourceError) {
+                    hint.text = error.message
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                choose(item)
+            }
+        }, 48, 6)
+        dialog.boxScroll(menuBoxHeight(6, menuRowCapacity(186)))
+        dialog.open(kind, 510)
     }
 
     private fun shortenListTitle(title: String) =
         if (title.length > 38) title.take(37).trimEnd() + "…" else title
 
-    /** Profile lists and URL-added lists, with an add form and phone management address. */
-    private fun myListsMenu(current: Source, currentMedia: MediaFilter, hasProfile: Boolean,
-                            select: (Source, MediaFilter) -> Unit, back: () -> Unit) {
-        val dialog = Menu("My lists")
-        dialog.onBack = back
-        val panel = dialog.panel
-        val footerHint = label("", 12, muted)
-        val listHint = navHint("← → Choose ${mediaOptions("Letterboxd")}. OK selects the list.")
-        val formHint = navHint("Paste a Letterboxd list link, then choose Add.")
-        val rowTitleHint = navHint("OK  Remove this list")
-
-        fun listRow(list: LetterboxdList): ChoiceRow<MediaFilter> {
-            val active = LetterboxdLists.active(this)
-            val selected = current == Source.LETTERBOXD_LIST && active?.path == list.path
-            val saved = LetterboxdLists.media(this, list.path)
-            val row = ChoiceRow(this, shortenListTitle(list.title), MediaFilter.entries, saved) {
-                it.labelFor("Letterboxd")
-            }
-            row.textSize = 14f
-            row.setOnFocusChangeListener { _, focused -> if (focused) footerHint.text = listHint }
-            row.changed = { footerHint.text = listHint }
-            row.setOnClickListener {
-                val chosen = row.choice
-                LetterboxdLists.setMedia(this, list.path, chosen)
-                LetterboxdLists.select(this, list)
-                dialog.onBack = null
-                dialog.dismiss()
-                select(Source.LETTERBOXD_LIST, chosen)
-            }
-            return row
-        }
-
-        val urlField = EditText(this).apply {
-            typeface = inter
-            textSize = 14f
-            setTextColor(white)
-            setHintTextColor(muted)
-            hint = "letterboxd.com/user/list/..."
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            Cinema.field(this)
-            setSelectAllOnFocus(true)
-            setOnFocusChangeListener { _, focused -> if (focused) footerHint.text = formHint }
-        }
-        val add = button("Add").apply {
-            textSize = 14f
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            addView(urlField, LinearLayout.LayoutParams(0, dp(44), 1f))
-            addView(add, LinearLayout.LayoutParams(dp(84), dp(44)).apply { leftMargin = dp(8) })
-        }
-        panel.addView(form, LinearLayout.LayoutParams(-1, -2))
-        val statusLine = label("", 12, muted).apply { maxLines = 2 }
-        panel.put(statusLine, 28, 2)
-
-        val address = ListWebServer.address(this)
+    private fun phoneCard(dialog: Menu, address: String?, scope: String): View {
         val qrSide = dp(126)
         val qr = qrImage(qrSide)
         val phoneInfo = CinemaColumn(this).apply {
             setPadding(dp(16), 0, 0, 0)
         }
         phoneInfo.put(label("Manage on phone", 16, white), 28)
-        phoneInfo.put(label(address ?: "Not connected to Wi-Fi",
+        phoneInfo.put(label(if (address == null) "Not connected to Wi-Fi" else scope,
             15, if (address != null) orange else muted).apply {
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, 30, 2)
-        phoneInfo.put(label(if (address != null)
-            "Scan this QR code on your phone to open list management."
-        else "Connect the TV to Wi-Fi to manage lists on your phone.", 12, muted).apply {
-            maxLines = 2
-        }, 42, 4)
-        val boxFill = Color.rgb(30, 29, 37)
+        phoneInfo.put(label(if (address == null) "Connect the TV to Wi-Fi to manage lists on your phone."
+            else "Scan on the same network. Keep this menu open while you use your phone.",
+            12, muted).apply { maxLines = 2 }, 42, 4)
         val phoneBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(boxFill)
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.rgb(60, 57, 68))
-            }
+            background = roundedBox(Pairing.qrTile, 14, Color.rgb(60, 57, 68))
             if (address != null) addView(qr, LinearLayout.LayoutParams(qrSide, qrSide))
             addView(phoneInfo, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        panel.put(phoneBox, 150, 10)
         if (address != null) {
             Wallpapers.worker.execute {
-                val result = runCatching {
-                    // Encode the TV's management address so a phone can scan it.
-                    qrBitmap(address, qrSide)
-                }
+                val result = runCatching { qrBitmap(address, qrSide, Pairing.qrTile, Pairing.qrDark) }
                 runOnUiThread {
                     if (!isDestroyed && dialog.isShowing) {
                         result.onSuccess { qr.setImageBitmap(it) }
@@ -770,173 +875,7 @@ class SettingsActivity : Activity() {
                 }
             }
         }
-
-        panel.put(section("Your lists"), 26, 4)
-        val profileRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(profileRows, LinearLayout.LayoutParams(-1, -2))
-
-        panel.put(section("Added lists"), 26, 8)
-        val customRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(customRows, LinearLayout.LayoutParams(-1, -2))
-
-        val removeRow = navigation().apply {
-            textSize = 14f
-            text = boxed("Remove a list")
-            icons(R.drawable.service_letterboxd, R.drawable.arrow_right)
-        }
-        panel.put(removeRow, 46, 8)
-
-        fun rebuildCustom() {
-            customRows.removeAllViews()
-            val custom = LetterboxdLists.custom(this@SettingsActivity)
-            if (custom.isEmpty()) {
-                customRows.addView(label("No added lists yet. Paste a link above.", 12, muted),
-                    LinearLayout.LayoutParams(-1, dp(26)))
-            } else {
-                for (list in custom) {
-                    customRows.addView(listRow(list), LinearLayout.LayoutParams(-1, dp(48)).apply {
-                        topMargin = dp(6)
-                    })
-                }
-            }
-            removeRow.visibility = if (custom.isEmpty()) View.GONE else View.VISIBLE
-        }
-        rebuildCustom()
-
-        fun confirmRemove(list: LetterboxdList, done: () -> Unit) {
-            val confirm = Menu("Remove list")
-            val confirmPanel = confirm.panel
-            confirmPanel.put(label("Remove “${list.title}” from My lists?", 14, muted).apply {
-                maxLines = 3
-            }, 64, 12)
-            val cancel = button("Cancel")
-            val remove = button("Remove").apply { Cinema.exclude(this) }
-            confirm.pin(cancel, 46, 6)
-            confirm.pin(remove, 46, 6)
-            cancel.setOnClickListener { confirm.dismiss() }
-            remove.setOnClickListener {
-                confirm.onBack = null
-                confirm.dismiss()
-                done()
-            }
-            confirm.open(cancel, 460)
-        }
-
-        removeRow.setOnFocusChangeListener { _, focused -> if (focused) footerHint.text = rowTitleHint }
-        removeRow.setOnClickListener {
-            val custom = LetterboxdLists.custom(this)
-            if (custom.isEmpty()) return@setOnClickListener
-            val removeDialog = Menu("Remove list")
-            val removePanel = removeDialog.panel
-            val removeHint = label("", 12, muted)
-            var removeInitial: View? = null
-            for (list in custom) {
-                val row = navigation().apply {
-                    textSize = 14f
-                    text = shortenListTitle(list.title)
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    icons(R.drawable.service_letterboxd, R.drawable.arrow_right)
-                }
-                removePanel.put(row, 46, 6)
-                if (removeInitial == null) removeInitial = row
-                row.setOnFocusChangeListener { _, focused -> if (focused) removeHint.text = rowTitleHint }
-                row.setOnClickListener {
-                    confirmRemove(list) {
-                        LetterboxdLists.removeCustom(applicationContext, list.path)
-                        removeDialog.dismiss()
-                        rebuildCustom()
-                        statusLine.text = "Removed “${list.title}”."
-                        if (dialog.isShowing) {
-                            if (removeRow.visibility == View.VISIBLE) removeRow.requestFocus()
-                            else add.requestFocus()
-                        }
-                    }
-                }
-            }
-            removeDialog.boxScroll(menuBoxHeight(custom.size, menuRowCapacity(126, 52), 52))
-            removeDialog.pin(removeHint, 36, 10)
-            removeDialog.setOnDismissListener {
-                if (!isDestroyed && dialog.isShowing && removeRow.visibility == View.VISIBLE) {
-                    removeRow.post { if (dialog.isShowing) removeRow.requestFocus() }
-                }
-            }
-            removeDialog.open(removeInitial, 460)
-        }
-
-        if (hasProfile) {
-            val loading = label("Loading your lists…", 12, muted)
-            profileRows.addView(loading, LinearLayout.LayoutParams(-1, dp(26)))
-            loadLetterboxdLists { refs ->
-                if (isDestroyed || !dialog.isShowing) return@loadLetterboxdLists
-                profileRows.removeAllViews()
-                if (refs.isEmpty()) {
-                    profileRows.addView(label("No public lists found on your profile.", 12, muted),
-                        LinearLayout.LayoutParams(-1, dp(26)))
-                } else {
-                    for (ref in refs) {
-                        val list = LetterboxdList(ref.title, ref.path)
-                        val row = listRow(list)
-                        profileRows.addView(row, LinearLayout.LayoutParams(-1, dp(48)).apply {
-                            topMargin = dp(6)
-                        })
-                    }
-                }
-            }
-        } else {
-            profileRows.addView(label("Set a Letterboxd username to load your profile lists.",
-                12, muted), LinearLayout.LayoutParams(-1, dp(26)))
-        }
-
-        add.setOnClickListener {
-            val link = urlField.text.toString().trim()
-            if (link.isEmpty()) {
-                statusLine.text = "Paste a Letterboxd list URL first."
-                urlField.requestFocus()
-                return@setOnClickListener
-            }
-            add.isEnabled = false
-            statusLine.text = "Checking list…"
-            Wallpapers.worker.execute {
-                val result = runCatching {
-                    val c = applicationContext
-                    if (!Vault.configured(c)) throw SourceError("Set up TMDB first.")
-                    val ref = Catalog(Vault.load(c)).resolveLetterboxdList(link)
-                    val list = LetterboxdList(ref.title, ref.path)
-                    if (!LetterboxdLists.addCustom(c, list))
-                        throw SourceError("That list is already in My lists.")
-                    list
-                }
-                runOnUiThread {
-                    if (isDestroyed) return@runOnUiThread
-                    add.isEnabled = true
-                    if (!dialog.isShowing) return@runOnUiThread
-                    result.onSuccess { list ->
-                        urlField.setText("")
-                        statusLine.text = "Added “${list.title}”."
-                        rebuildCustom()
-                        footerHint.text = listHint
-                    }.onFailure {
-                        statusLine.text = if (it is SourceError) it.message
-                        else "Couldn’t add that list. Check the URL and Wi-Fi."
-                    }
-                }
-            }
-        }
-        urlField.setOnEditorActionListener { _, _, _ -> add.performClick(); true }
-
-        refreshListsUi = {
-            if (!isDestroyed && dialog.isShowing) {
-                rebuildCustom()
-                statusLine.text = "Lists updated from your phone."
-            }
-        }
-        dialog.setOnDismissListener {
-            if (refreshListsUi != null) refreshListsUi = null
-        }
-        footerHint.text = listHint
-        dialog.pin(footerHint, 32, 8)
-        dialog.open(urlField, 500)
+        return phoneBox
     }
 
     private fun manageAccounts(current: Source, saved: Set<String>,
@@ -2133,13 +2072,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.countdown, "A new settings layout",
                     "Appearance holds your look and resolution. Rotation holds batch size, refresh and family ratings. Preview the screensaver from its own row.")
             }
-            else -> {
+            "1.6.0" -> {
                 feature(R.drawable.wallpaper, "Follow the highlighted title",
                     "Turn on Rotation → Follow focused title to show artwork as you browse Projectivy. Return to apps to resume rotation. Server mode needs server 1.6.0.")
                 feature(R.drawable.mode, "Prepare channels in advance",
                     "Open Rotation → Channels and allow TV listings. Choose Watch Next or channels by app, then prepare 3, 5, 10 or 15 titles per channel.")
                 feature(R.drawable.countdown, "Set the focus delay",
                     "Choose Instant or wait up to 500 ms before switching artwork. The default 300 ms skips titles as you scroll.")
+            }
+            else -> {
+                feature(R.drawable.wallpaper, "Use your own lists",
+                    "Add public lists from MDBList, TMDB and tracking services, or browse account lists and Plex or Jellyfin collections under Library.")
+                feature(R.drawable.mode, "Build a TMDB Discover search",
+                    "Save filters for movies or TV series. Choose genre, language, country, dates, rating and more.")
+                feature(R.drawable.sparkles, "Manage lists from your phone",
+                    "Scan the QR code in a list menu to save lists on the TV. Letterboxd now uses the same layout.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -3136,9 +3083,6 @@ class SettingsActivity : Activity() {
         val prefs = Wallpapers.prefs(this)
         LetterboxdLists.migrate(this)
         ListWebServer.start(applicationContext)
-        ListWebServer.onChanged = {
-            runOnUiThread { if (!isDestroyed) refreshListsUi?.invoke() }
-        }
         var theme = Look.theme(prefs.all)
         var size = Resolution.valueOf(prefs.getString("resolution", Resolution.UHD.name)!!)
         var batch = prefs.getInt("batch", 40)
@@ -3190,12 +3134,11 @@ class SettingsActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
         var mode = Mode.valueOf(prefs.getString("mode", Mode.SERVER.name)!!)
         var feed = Source.valueOf(prefs.getString("source", Source.TRENDING.name)!!)
+        if (feed.custom) LibraryList.applied(prefs, feed)?.let { selectedLists[feed] = it }
         var media = runCatching {
             MediaFilter.valueOf(prefs.getString("sourceMedia", MediaFilter.BOTH.name)!!)
         }.getOrDefault(MediaFilter.BOTH)
-        if (feed == Source.LETTERBOXD_LIST) {
-            LetterboxdLists.active(this)?.let { media = LetterboxdLists.media(this, it.path) }
-        }
+        selectedLists[feed]?.let { media = it.media }
         fun SettingRow.showAppearance() = setChoices(Look.load(this@SettingsActivity).backdropLabel(theme), size.label)
         val switch = SettingRow(this).apply {
             title = "Mode"
@@ -3330,6 +3273,7 @@ class SettingsActivity : Activity() {
                 prefs.getString(NewChanges.PREFS_WHATS_NEW_SEEN, "")))
             style.setNew(NewChanges.unseenAppearance(
                 prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, "")))
+            picker.setNew(NewChanges.unseenLibrary(prefs.getString(NewChanges.PREFS_LIBRARY_SEEN, "")))
             rotation.setNew(!prefs.getBoolean(FocusPlayback.SEEN, false))
             saver.setNew(!prefs.getBoolean("screensaverSeen", false))
         }
@@ -3456,6 +3400,8 @@ class SettingsActivity : Activity() {
             controls()
         }
         picker.setOnClickListener {
+            prefs.edit().putString(NewChanges.PREFS_LIBRARY_SEEN, NewChanges.notesVersion()).apply()
+            picker.setNew(false)
             chooseSource(feed, media) { option, chosen ->
                 feed = option
                 media = chosen
@@ -3632,6 +3578,7 @@ class SettingsActivity : Activity() {
             val host = address.text.toString().trim()
             val selected = mode
             val chosenSource = feed
+            val chosenList = selectedLists[chosenSource]
             if (!Vault.configured(this)) {
                 access.requestFocus()
                 access.performClick()
@@ -3662,7 +3609,7 @@ class SettingsActivity : Activity() {
             Wallpapers.worker.execute {
                 val result = runCatching {
                     Wallpapers.fetch(applicationContext, host, chosen, selected, chosenSource, output, requested,
-                        media = media) { n ->
+                        media = media, selectedList = chosenList) { n ->
                         runOnUiThread {
                             if (!isDestroyed && !Wallpapers.stop) status.text = if (selected == Mode.SERVER)
                                 "Loading wallpaper $n of $requested…" else "Generated $n of $requested…"
@@ -3956,9 +3903,7 @@ class SettingsActivity : Activity() {
         syncListener?.let { Wallpapers.prefs(this).unregisterOnSharedPreferenceChangeListener(it) }
         syncListener = null
         updateCheck = null
-        refreshListsUi = null
         refreshNewDots = null
-        ListWebServer.onChanged = null
         ListWebServer.stop()
         super.onDestroy()
     }

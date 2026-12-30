@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NewChangesTest {
+    @Test fun customListsHaveTheirOwnReleaseNotesAndLibraryIndicator() {
+        for (version in listOf("1.6.1", "1.6.1-beta.3")) {
+            assertEquals("1.6.1", NewChanges.notesVersion(version))
+            assertTrue(NewChanges.unseenWhatsNew("1.6.0", version))
+            assertTrue(NewChanges.unseenLibrary(null, version))
+            assertFalse(NewChanges.unseenLibrary("1.6.1", version))
+        }
+        assertFalse(NewChanges.unseenLibrary(null, "1.6.0"))
+    }
+
     @Test fun focusReleaseShowsNewNotesAfterTheScreensaverRelease() {
         for (version in listOf("1.6.0", "1.6.0-beta.4")) {
             assertEquals("1.6.0", NewChanges.notesVersion(version))
