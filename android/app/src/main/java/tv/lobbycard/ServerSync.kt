@@ -74,9 +74,16 @@ internal object ServerSync {
             return
         }
         if (ready.size > p.getInt("serverReady", 0)) {
-            Wallpapers.fetch(c, address, theme, Mode.SERVER, Source.valueOf(p.getString("source", "")!!),
-                Resolution.valueOf(p.getString("resolution", "")!!), p.getInt("batch", 1),
-                automatic = true, media = MediaFilter.valueOf(p.getString("sourceMedia", "")!!), ready = ready)
+            try {
+                Wallpapers.fetch(c, address, theme, Mode.SERVER, Source.valueOf(p.getString("source", "")!!),
+                    Resolution.valueOf(p.getString("resolution", "")!!), p.getInt("batch", 1),
+                    automatic = true, media = MediaFilter.valueOf(p.getString("sourceMedia", "")!!), ready = ready)
+            } catch (e: SourceError) {
+                if (p.getString(ServerPlayback.JOB_STORAGE, null) != ServerStorage.ON_DEMAND.name) throw e
+                if (state == "running") return
+                p.edit().remove("serverJob").remove("dateJob").putString("serverProgress", e.message).apply()
+                return
+            }
         }
         val count = "${ready.size}/${job.getInt("total")}"
         val message = when (state) {

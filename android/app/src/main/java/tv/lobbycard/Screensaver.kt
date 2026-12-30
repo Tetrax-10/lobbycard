@@ -121,7 +121,12 @@ internal class ScreensaverPlayer(
         val visible = showing
         Wallpapers.previews.execute {
             if (request != generation) return@execute
-            val cards = Wallpapers.playableCards(context).toMutableList()
+            val streamed = ServerPlayback.current(context)
+            ServerPlayback.recover(context)
+            val streaming = streamed != null && !ServerPlayback.offline()
+            val cards = if (streaming && streamed != null)
+                ServerPlayback.eligible(context, streamed).map { it.card }.toMutableList()
+            else Wallpapers.playableCards(context).toMutableList()
             var file: String? = null
             var bitmap: Bitmap? = null
             while (request == generation) {
@@ -130,12 +135,19 @@ internal class ScreensaverPlayer(
                     file = visible
                     break
                 }
-                bitmap = decode(File(Wallpapers.folder(context), card.file), target)
+                val image = if (streamed == null) File(Wallpapers.folder(context), card.file)
+                    else ServerPlayback.resolve(context, card.file)
+                bitmap = image?.let { decode(it, target) }
                 if (bitmap != null) {
                     file = card.file
+                    if (streaming) ServerPlayback.warm(context, card.file)
                     break
                 }
                 cards.remove(card)
+                if (streaming && ServerPlayback.offline()) {
+                    val cached = Wallpapers.playableCards(context).mapTo(hashSetOf()) { it.file }
+                    cards.retainAll { it.file in cached }
+                }
             }
             main.post {
                 if (request != generation) {

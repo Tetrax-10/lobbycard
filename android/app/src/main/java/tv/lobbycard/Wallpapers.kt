@@ -74,8 +74,13 @@ object Wallpapers {
     @Volatile var stop = false
     fun prefs(c: Context) = c.getSharedPreferences("server", Context.MODE_PRIVATE)
     fun folder(c: Context) = File(c.filesDir, "wallpapers")
+    internal fun previewFile(c: Context, name: String): File =
+        ServerPlayback.file(c, name).takeIf { it.isFile } ?: File(folder(c), name)
 
     internal fun playableCards(c: Context): List<CachedCard> {
+        ServerPlayback.current(c)?.let { batch ->
+            return ServerPlayback.cached(c, ServerPlayback.eligible(c, batch)).map { it.card }
+        }
         val p = prefs(c)
         val excluded = p.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
         return rotationCards(p.all, p.getBoolean("familyOnly", false), excluded)
@@ -83,8 +88,14 @@ object Wallpapers {
     }
 
     fun rotation(c: Context): List<Wallpaper> {
-        return playableCards(c).map { card ->
-            val name = card.file
+        val batch = ServerPlayback.current(c)
+        val cards = if (batch == null) playableCards(c) else {
+            val images = ServerPlayback.eligible(c, batch)
+            ServerPlayback.recover(c)
+            (if (ServerPlayback.offline()) ServerPlayback.cached(c, images) else images).map { it.card }
+        }
+        return cards.map { card ->
+            val name = if (batch == null) card.file else "stream/${card.file}"
             Wallpaper("content://${c.packageName}.wallpapers/$name",
                 title = card.title, source = "Lobbycard", actionUri = jellyfinAction(c, card.action))
         }
@@ -121,6 +132,7 @@ object Wallpapers {
                 .putString(prefix + "availabilityDay", card.availabilityDay)
         }
         edit.apply()
+        ServerPlayback.file(c, file).delete()
         removed.forEach { File(folder(c), it.file).delete() }
         notifyProvider(c)
     }
@@ -169,6 +181,7 @@ object Wallpapers {
                        size: Resolution = Resolution.UHD, limit: Int = 1, automatic: Boolean = false,
                        media: MediaFilter = MediaFilter.BOTH, ready: Set<String>? = null,
                        updateDates: Boolean = false, selectedList: LibraryList? = null,
+                       storage: ServerStorage = ServerStorage.saved(prefs(c).getString(ServerStorage.PREF, null)),
                        progress: (Int) -> Unit = {}): Int {
         require(limit in 1..100)
         val dir = folder(c).apply { mkdirs() }
@@ -241,6 +254,7 @@ object Wallpapers {
                     val paths = org.json.JSONObject().apply { pool.forEach { put(it.artworkKey, it.action.orEmpty()) } }
                     val now = System.currentTimeMillis()
                     saved.edit().putString("mode", mode.name).putString("address", address)
+                        .putString(ServerPlayback.JOB_STORAGE, storage.name)
                         .putString("theme", theme.name).putString("resolution", size.name)
                         .putString("source", source.name).putString("sourceDetail", sourceDetail)
                         .putString("sourceMedia", media.name).putInt("batch", limit)
@@ -264,9 +278,26 @@ object Wallpapers {
                     before["theme"] == theme.name && before["resolution"] == size.name)
                     old.associateBy { it.id } else emptyMap()
                 val requested = titles.filter { ready == null || it.artworkKey in ready }
-                for ((id, card) in server.batch(requested)) {
+                val rows = server.batch(requested)
+                    .filter { (_, card) -> card.title !in excluded && (!familyOnly || isFamilyRated(card.certification)) }
+                if (ServerStorage.saved(before[ServerPlayback.JOB_STORAGE]) == ServerStorage.ON_DEMAND && ready != null) {
+                    val ordered = interleaveArtwork(rows) { it.first.path }
+                    val batch = PlaybackBatch.create(address, theme, size, before["serverJob"].toString(), ordered)
+                    if (stop) throw SourceError("Cancelled. Previous wallpapers kept.")
+                    val edit = saved.edit().putString("publishedJob", before["serverJob"] as? String)
+                        .putString("renderedLook", lookSignature).putInt("renderRevision", renderRevision)
+                        .putLong("attempt", System.currentTimeMillis())
+                    before.keys.filter {
+                        it.startsWith("previous_") || it.startsWith("card") ||
+                            it in setOf("file", "title", "sourceId", "action", "cert", "availabilityDay", "count")
+                    }.forEach(edit::remove)
+                    ServerPlayback.publish(c, batch, edit)
+                    dir.listFiles()?.filter { it.extension == "jpg" }?.forEach { it.delete() }
+                    notifyProvider(c)
+                    return ordered.size
+                }
+                for ((id, card) in rows) {
                     if (stop) break
-                    if (card.title in excluded || (familyOnly && !isFamilyRated(card.certification))) continue
                     val cached = reusable[id.artworkKey]?.takeIf { it.availabilityDay == card.availabilityDay }
                     if (cached != null) cards.add(cached) else {
                         requireSpace(dir)
@@ -339,6 +370,7 @@ object Wallpapers {
                 else "No artwork available. Try another source.")
             val now = System.currentTimeMillis()
             val edit = prefs(c).edit().apply {
+                remove(ServerPlayback.MANIFEST)
                 if (mode == Mode.SERVER) putString("address", address)
                 if (ready != null) putString("publishedJob", saved.getString("serverJob", null))
                 if (mode == Mode.STANDALONE) remove("serverJob").remove("serverProgress").remove("publishedJob")
@@ -375,6 +407,7 @@ object Wallpapers {
         val keep = (cards + old).mapTo(hashSetOf()) { it.file }
         dir.listFiles()?.filter { it.extension == "jpg" && it.name !in keep }
             ?.forEach { it.delete() }
+        ServerPlayback.clearFiles(c)
         notifyProvider(c)
         return cards.size
     }
@@ -385,7 +418,8 @@ object Wallpapers {
             ServerSync.resume(c)
             return
         }
-        if (generating || !p.contains("file")) return
+        val streamed = ServerPlayback.current(c)
+        if (generating || !p.contains("file") && streamed == null) return
         // Older Server installations never approved sending the TV's saved list.
         if (p.getString("mode", Mode.SERVER.name) == Mode.SERVER.name && !p.contains("serverTitles")) return
         val now = System.currentTimeMillis()
@@ -393,10 +427,10 @@ object Wallpapers {
         val lastGenerated = p.getLong("generatedAt", p.getLong("attempt", 0L))
         val autoDue = autoGenerateDue(autoHours, lastGenerated, now)
         val minutes = p.getInt("interval", 10)
-        val refreshDue = minutes > 0 && now - p.getLong("attempt", 0L) >= minutes * 60_000L
+        val refreshDue = streamed == null && minutes > 0 && now - p.getLong("attempt", 0L) >= minutes * 60_000L
         val today = java.time.LocalDate.now().toString()
         val datesDue = !autoDue && now - p.getLong("dateAttempt", 0) >= 600_000L &&
-            cachedCards(p.all).any { it.stale(today) }
+            (streamed?.images?.any { it.card.stale(today) } ?: cachedCards(p.all).any { it.stale(today) })
         if (!autoDue && !refreshDue && !datesDue) return
         p.edit().apply {
             putLong("attempt", now)
@@ -415,7 +449,7 @@ object Wallpapers {
         worker.execute {
             try {
                 fetch(c, address, theme, mode, source, size, limit, automatic = !autoDue, media = media,
-                    updateDates = datesDue)
+                    updateDates = datesDue, storage = if (streamed != null) ServerStorage.ON_DEMAND else ServerStorage.DOWNLOAD)
             } catch (e: Exception) {
                 Log.w("Lobbycard", "Keeping cached image: ${e.javaClass.simpleName}")
             }
@@ -448,14 +482,20 @@ class ArtworkProvider : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val c = requireNotNull(context)
         val parts = uri.pathSegments
+        val name = parts.lastOrNull() ?: throw FileNotFoundException()
+        if (mode != "r" || !name.matches(Regex("[a-f0-9-]{36}\\.jpg"))) throw FileNotFoundException()
+        if (parts.size == 2 && parts.first() == "stream") {
+            val file = ServerPlayback.resolve(c, name) ?: throw FileNotFoundException()
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            ServerPlayback.warm(c, name)
+            return fd
+        }
         val folder = when {
             parts.size == 1 -> Wallpapers.folder(c)
             parts.size == 2 && parts.first() == "focus" && isLauncherCaller(c) &&
                 Wallpapers.prefs(c).getBoolean(FocusPlayback.PREF, false) -> FocusPlayback.folder(c)
             else -> throw FileNotFoundException()
         }
-        val name = parts.last()
-        if (mode != "r" || !name.matches(Regex("[a-f0-9-]{36}\\.jpg"))) throw FileNotFoundException()
         Log.d("Lobbycard", "Wallpaper opened by $callingPackage")
         return ParcelFileDescriptor.open(File(folder, name),
             ParcelFileDescriptor.MODE_READ_ONLY)

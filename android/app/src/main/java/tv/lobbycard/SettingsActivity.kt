@@ -2080,13 +2080,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.countdown, "Set the focus delay",
                     "Choose Instant or wait up to 500 ms before switching artwork. The default 300 ms skips titles as you scroll.")
             }
-            else -> {
+            "1.6.1" -> {
                 feature(R.drawable.wallpaper, "Use your own lists",
                     "Add public lists from MDBList, TMDB and tracking services, or browse account lists and Plex or Jellyfin collections under Library.")
                 feature(R.drawable.mode, "Build a TMDB Discover search",
                     "Save filters for movies or TV series. Choose genre, language, country, dates, rating and more.")
                 feature(R.drawable.sparkles, "Manage lists from your phone",
                     "Scan the QR code in a list menu to save lists on the TV. Letterboxd now uses the same layout.")
+            }
+            else -> {
+                feature(R.drawable.server, "On-demand server playback",
+                    "Open Mode → Storage, choose On demand, then generate on the server. Download all is still the default.")
+                feature(R.drawable.wallpaper, "Same 4K artwork, less TV storage",
+                    "Lobbycard prepares up to four images first. Projectivy and the screensaver fetch the rest as they play.")
+                feature(R.drawable.screensaver, "Keep playing offline",
+                    "The TV keeps up to eight recent wallpapers to rotate if the server is unavailable.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -3133,6 +3141,7 @@ class SettingsActivity : Activity() {
             addView(label("Settings", 12, muted))
         }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
         var mode = Mode.valueOf(prefs.getString("mode", Mode.SERVER.name)!!)
+        var storage = ServerStorage.saved(prefs.getString(ServerStorage.PREF, null))
         var feed = Source.valueOf(prefs.getString("source", Source.TRENDING.name)!!)
         if (feed.custom) LibraryList.applied(prefs, feed)?.let { selectedLists[feed] = it }
         var media = runCatching {
@@ -3143,6 +3152,7 @@ class SettingsActivity : Activity() {
         val switch = SettingRow(this).apply {
             title = "Mode"
             setIcon(R.drawable.mode)
+            setChevron(true)
         }
         val address = EditText(this).apply {
             typeface = inter
@@ -3274,6 +3284,7 @@ class SettingsActivity : Activity() {
             style.setNew(NewChanges.unseenAppearance(
                 prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, "")))
             picker.setNew(NewChanges.unseenLibrary(prefs.getString(NewChanges.PREFS_LIBRARY_SEEN, "")))
+            switch.setNew(NewChanges.unseenStorage(prefs.getString(NewChanges.PREFS_STORAGE_SEEN, "")))
             rotation.setNew(!prefs.getBoolean(FocusPlayback.SEEN, false))
             saver.setNew(!prefs.getBoolean("screensaverSeen", false))
         }
@@ -3385,7 +3396,7 @@ class SettingsActivity : Activity() {
         }
         fun controls() {
             val local = mode == Mode.STANDALONE
-            switch.setChoices(if (local) "Standalone" else "Server")
+            if (local) switch.setChoices("Standalone") else switch.setChoices("Server", storage.label)
             address.visibility = if (local) View.GONE else View.VISIBLE
             updateDividers()
             picker.setChoices(sourceLabel(feed), media.labelFor(feed.provider), provider = feed.provider)
@@ -3396,8 +3407,42 @@ class SettingsActivity : Activity() {
                 else prefs.getString("serverProgress", "This TV selects titles. Your server renders them.")
         }
         switch.setOnClickListener {
-            mode = if (mode == Mode.SERVER) Mode.STANDALONE else Mode.SERVER
-            controls()
+            prefs.edit().putString(NewChanges.PREFS_STORAGE_SEEN, NewChanges.notesVersion()).apply()
+            switch.setNew(false)
+            val dialog = Menu("Mode")
+            val modeRow = ChoiceRow(this, "Render wallpapers", Mode.entries, mode) {
+                if (it == Mode.SERVER) "Server" else "Standalone"
+            }
+            val storageRow = ChoiceRow(this, "Storage", ServerStorage.entries, storage) { it.label }
+            val hint = label("", 12, muted).apply { maxLines = 3 }
+            fun describe() {
+                val server = modeRow.choice == Mode.SERVER
+                storageRow.visibility = if (server) View.VISIBLE else View.GONE
+                hint.text = when {
+                    !server -> "Render and save wallpapers on this TV."
+                    storageRow.choice == ServerStorage.ON_DEMAND ->
+                        "Fetch images as needed and keep recent ones for offline playback. Generate to apply."
+                    else -> "Store the whole batch on this TV. Generate to apply."
+                }
+            }
+            modeRow.changed = ::describe
+            storageRow.changed = ::describe
+            dialog.panel.put(modeRow, 48, 6)
+            dialog.panel.put(storageRow, 48, 6)
+            dialog.pin(hint, 50, 8)
+            dialog.pin(button("Done").apply {
+                setOnClickListener {
+                    mode = modeRow.choice
+                    if (mode == Mode.SERVER) {
+                        storage = storageRow.choice
+                        prefs.edit().putString(ServerStorage.PREF, storage.name).apply()
+                    }
+                    dialog.dismiss()
+                    controls()
+                }
+            }, 48, 8)
+            describe()
+            dialog.open(modeRow, 460)
         }
         picker.setOnClickListener {
             prefs.edit().putString(NewChanges.PREFS_LIBRARY_SEEN, NewChanges.notesVersion()).apply()
@@ -3449,17 +3494,19 @@ class SettingsActivity : Activity() {
                 exclude.visibility = View.GONE
                 return
             }
-            val cached = Resolution.valueOf(prefs.getString("resolution", Resolution.UHD.name)!!)
-            saved.text = "${cards.size} saved on this TV"
+            val streamed = ServerPlayback.current(this)
+            val cached = streamed?.size ?: Resolution.valueOf(prefs.getString("resolution", Resolution.UHD.name)!!)
+            saved.text = if (streamed != null) "${cards.size} cached on this TV"
+                else "${cards.size} saved on this TV"
             saved.visibility = View.VISIBLE
             var index = cards.indexOfFirst { it.file == displayedFile }.coerceAtLeast(0)
             fun display() {
                 val card = cards[index]
                 displayedFile = card.file
-                showFile(preview, File(Wallpapers.folder(this), card.file), 960)
+                showFile(preview, Wallpapers.previewFile(this, card.file), 960)
                 heading.text = card.title
                 counter.text = boxed("", "${index + 1} / ${cards.size}")
-                caption.text = boxed("", prefs.getString("theme", "")!!, cached.label)
+                caption.text = boxed("", streamed?.theme?.name ?: prefs.getString("theme", "")!!, cached.label)
                 hintsRow.visibility = View.VISIBLE
                 exclude.visibility = View.VISIBLE
             }
@@ -3609,7 +3656,7 @@ class SettingsActivity : Activity() {
             Wallpapers.worker.execute {
                 val result = runCatching {
                     Wallpapers.fetch(applicationContext, host, chosen, selected, chosenSource, output, requested,
-                        media = media, selectedList = chosenList) { n ->
+                        media = media, selectedList = chosenList, storage = storage) { n ->
                         runOnUiThread {
                             if (!isDestroyed && !Wallpapers.stop) status.text = if (selected == Mode.SERVER)
                                 "Loading wallpaper $n of $requested…" else "Generated $n of $requested…"
@@ -3920,6 +3967,6 @@ class PreviewActivity : Activity() {
             setOnClickListener { finish() }
         }
         setContentView(view)
-        showFile(view, File(Wallpapers.folder(this), name), resources.displayMetrics.widthPixels)
+        showFile(view, Wallpapers.previewFile(this, name), resources.displayMetrics.widthPixels)
     }
 }
