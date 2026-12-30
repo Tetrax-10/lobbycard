@@ -53,6 +53,22 @@ class ServerTest {
         assertEquals(listOf("Film", "Series"), cards.map { it.second.title })
     }
 
+    @Test fun artworkVariantsStayDistinctThroughRequestsImportsAndRefresh() {
+        val first = TitleId(true, 42, "jellyfin://items/demo", "/a.jpg")
+        val second = first.copy(backdrop = "/b.jpg")
+        val request = org.json.JSONObject(renderBody(listOf(first, second), false, Theme.DARK))
+        assertEquals("movie/42/b.jpg", request.getJSONArray("titles").getString(1))
+        assertFalse(request.toString().contains("demo"))
+        val cards = server.parseBatch("""{"cards":[
+          {"path":"movie/42/b.jpg","title":"Film","imageUrl":"/image/b.jpg"},
+          {"path":"movie/42/a.jpg","title":"Film","imageUrl":"/image/a.jpg"}]}""", listOf(first, second))
+        assertEquals(listOf("a.jpg", "b.jpg"), cards.map { it.second.image.pathSegments.last() })
+        assertTrue(cards.all { it.second.action == first.action })
+        val old = CachedCard("a.jpg", "Film", first.artworkKey, first.action)
+        val fresh = TitleId(true, 7)
+        assertEquals(fresh, batchOrder(listOf(TitleId(true, 42), fresh), listOf(old), 2).first())
+    }
+
     @Test fun rejectsOtherHosts() {
         assertThrows(IllegalArgumentException::class.java) {
             server.parse("""{"title":"Test","imageUrl":"http://other.invalid/image/Test.jpg"}""")

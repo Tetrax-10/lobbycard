@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.4.0** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.5.0** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.4.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.4.0/lobbycard-1.4.0.apk)
+Download the signed universal [lobbycard-1.5.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.5.0/lobbycard-1.5.0.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.4.0.apk
+adb install -r lobbycard-1.5.0.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.4.0 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.5.0 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -121,7 +121,7 @@ key and preserves a saved MDBList key; removing TMDB removes all saved accounts.
 Credentials and paired server tokens are encrypted using Android Keystore and excluded from backups. Removal leaves
 cached images available. In **Appearance → Customize look → Backdrop**, switch
 between Color and Dark and choose **Save look**. In **Appearance**, choose
-4K (default) or 1080p and the batch size. Select Done, then Generate.
+4K (default) or 1080p. Choose the batch size in **Rotation**. Select Done, then Generate.
 The TV needs internet access to fetch
 lists from the selected service, artwork and ratings. It renders directly at the
 chosen resolution. COLOR includes fine grain in the blurred background, with softer
@@ -156,8 +156,14 @@ movie and TV minimums (initially three). Press OK to enable a backup and
 Left/Right to reorder it. If there aren't enough scores, only available ones
 appear. Save the look and regenerate to apply your changes.
 
-**Batch size:** Choose 1–100 titles (default 40). Press OK for presets or
-Left/Right for single steps. Generate renders one title at a time, skipping
+**Rotation → Backdrops per title:** Choose 1 (the primary image), 2, 3, 5 or
+1 random. The random option avoids the previous image when alternatives exist.
+Lobbycard interleaves images from different titles when possible. Excluding a
+title removes all its images. Extra and random images require server 1.5.0 or
+later in Server mode.
+
+**Rotation → Batch size:** Choose 1–100 wallpapers in total (default 40).
+Press OK for presets or Left/Right for single steps. Generate skips
 duplicates and missing artwork. Keep the app open until it finishes. Cancel
 stops after the current title and keeps the old set. Storage must accommodate
 both sets during generation. A smaller source can yield fewer wallpapers.
@@ -288,7 +294,7 @@ Press Right to focus the preview, Up/Down to browse, then OK for full screen.
 Back returns to setup.
 In Projectivy Premium choose Lobbycard under the launcher wallpaper settings.
 Projectivy receives the cached batch in both modes.
-Under **Appearance and rotation**, Refresh titles cycles through 10 minutes
+Under **Rotation**, Refresh titles cycles through 10 minutes
 (default), 30 minutes, 1 hour, 6 hours and Manual. Auto-generate cycles through
 Every 12 hours, Every 24 hours (default), Every other day, Every 7 days and
 Off. Done saves both intervals for both modes. The provider requests fresh
@@ -307,6 +313,15 @@ For optional Jellyfin actions the server sends `jellyfin://items/<id>`.
 Lobbycard converts the ID into an explicit Jellyfin Android TV `ItemId`
 intent when the installed app supports it. Launching a title starts a fresh
 Jellyfin task. This requires a configured library and matching account on TV.
+
+## Screensaver
+
+Generate wallpapers in either mode, then open **Screensaver**. Choose a duration
+from 10 seconds to 5 minutes, Crossfade or Cut, and shuffle on or off. Preview
+plays saved wallpapers with the selected options. Done saves the options.
+**Set up on TV** saves and opens the setup guide. The system controls idle
+activation. See [Google TV setup and restoration](../docs/screensaver.md) if
+your TV hides the screensaver picker.
 
 ## Preview testing
 

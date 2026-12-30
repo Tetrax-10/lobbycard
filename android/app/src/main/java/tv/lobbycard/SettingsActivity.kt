@@ -30,7 +30,7 @@ import tv.lobbycard.Cinema.white
 // Replace with the public repository URL before publishing.
 private const val PROJECT_URL = "https://github.com/prsmstudio/lobbycard"
 
-private fun Activity.immersive() {
+internal fun Activity.immersive() {
     window.setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,
         android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
     @Suppress("DEPRECATION")
@@ -70,8 +70,8 @@ class SettingsActivity : Activity() {
         clipToOutline = true
     }.also { it.layoutParams = LinearLayout.LayoutParams(side, side) }
 
-    private fun qrBitmap(url: String, side: Int): Bitmap = Bitmap.createBitmap(
-        Pairing("qr", url, "", "", 0, 0).qrPixels(side, Pairing.qrDark, Pairing.qrTile),
+    private fun qrBitmap(url: String, side: Int, ink: Int = Pairing.qrDark, paper: Int = Pairing.qrTile): Bitmap = Bitmap.createBitmap(
+        Pairing("qr", url, "", "", 0, 0).qrPixels(side, ink, paper),
         side, side, Bitmap.Config.ARGB_8888)
     private fun LinearLayout.put(view: View, height: Int, gap: Int = 0) {
         addView(view, LinearLayout.LayoutParams(-1, dp(height)).apply { topMargin = dp(gap) })
@@ -286,6 +286,15 @@ class SettingsActivity : Activity() {
             scroll.setPadding(dp(3), dp(2), dp(3), dp(2))
             scroll.layoutParams = LinearLayout.LayoutParams(-1, dp(heightDp))
             scroll.requestLayout()
+        }
+        /** Include the box padding so the next D-pad press can leave the list. */
+        fun alignListEdge(row: View) {
+            // A pending arrow-scroll animation would otherwise undo the edge alignment.
+            scroll.isSmoothScrollingEnabled = false
+            when (row) {
+                panel.getChildAt(0) -> scroll.scrollTo(0, 0)
+                panel.getChildAt(panel.childCount - 1) -> scroll.scrollTo(0, panel.height)
+            }
         }
         fun goBack() {
             val action = onBack
@@ -2108,13 +2117,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.wallpaper, "Calmer focus",
                     "Selected rows and buttons highlight in orange without growing past their cards.")
             }
-            else -> {
+            "1.4.0" -> {
                 feature(R.drawable.wallpaper, "Artwork only",
                     "Open Appearance → Customize look and turn on Artwork only for a full-screen image. Turn it off to restore your settings.")
                 feature(R.drawable.mode, "Choose what stays visible",
                     "Hide titles and details with Show information, or turn off Gradient for full brightness without edge fading.")
                 feature(R.drawable.sparkles, "Fine-tune the backdrop",
                     "With Gradient on, select Adjustments to change artwork size, shading and Color grain. Save and generate to apply.")
+            }
+            else -> {
+                feature(R.drawable.screensaver, "Lobbycard as your screensaver",
+                    "Play saved wallpapers with crossfades, timing and shuffle. Open Screensaver → Set up on TV for Android TV settings and the Google TV guide.")
+                feature(R.drawable.wallpaper, "More backdrops per title",
+                    "Choose up to five images per title or one random image in Rotation. Batch size limits the total. In Server mode, update the server to 1.5.0 first.")
+                feature(R.drawable.countdown, "A new settings layout",
+                    "Appearance holds your look and resolution. Rotation holds batch size, refresh and family ratings. Preview the screensaver from its own row.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -2875,6 +2892,105 @@ class SettingsActivity : Activity() {
         else super.onBackPressed()
     }
 
+    private fun screensaverSetup() {
+        val dialog = Menu(getString(R.string.screensaver_setup))
+        val side = dp(156)
+        val qr = qrImage(side).apply {
+            contentDescription = getString(R.string.screensaver_guide)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setImageBitmap(qrBitmap("$PROJECT_URL/blob/main/docs/screensaver.md", side,
+                ink = Pairing.qrTile, paper = Color.rgb(255, 194, 146)))
+        }
+        val details = CinemaColumn(this).apply {
+            put(label(getString(R.string.screensaver_google_tv), 16), 28)
+            put(label(getString(R.string.screensaver_scan), 14, muted), 84)
+            put(label(getString(R.string.screensaver_guide_path), 12, orange), 32)
+        }
+        dialog.panel.put(LinearLayout(this).apply {
+            addView(qr, LinearLayout.LayoutParams(side, side))
+            addView(details, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(20) })
+        }, 156, 6)
+        val app = getString(R.string.app_name)
+        val hint = label(getString(R.string.screensaver_select, app), 13, muted)
+        dialog.pin(hint, 48, 8)
+        val settings = navigation().apply {
+            setText(R.string.screensaver_settings)
+            icons(R.drawable.screensaver, R.drawable.arrow_right)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    hint.setText(R.string.screensaver_no_shortcut)
+                } catch (_: SecurityException) {
+                    hint.setText(R.string.screensaver_restricted)
+                }
+            }
+        }
+        dialog.pin(settings, 48, 4)
+        dialog.pin(button("Back").apply { setOnClickListener { dialog.dismiss() } }, 48, 6)
+        dialog.open(settings, 536)
+    }
+
+    private fun screensaverMenu(onSaved: (ScreensaverOptions) -> Unit) {
+        val dialog = Menu(getString(R.string.screensaver_title))
+        val options = ScreensaverOptions.load(this)
+        val duration = ChoiceRow(this, "Show each wallpaper", ScreensaverOptions.intervals,
+            options.seconds) { ScreensaverOptions.duration(it) }
+        val fade = ChoiceRow(this, "Transition", listOf(true, false), options.crossfade) {
+            if (it) "Crossfade" else "Cut"
+        }
+        val shuffle = ChoiceRow(this, "Shuffle", listOf(false, true), options.shuffle) {
+            if (it) "On" else "Off"
+        }
+        val hint = label("", 12, muted)
+        fun help(view: View, message: String) {
+            view.setOnFocusChangeListener { _, focused -> if (focused) hint.text = message }
+        }
+        fun selected() = ScreensaverOptions(duration.choice, fade.choice, shuffle.choice)
+        fun save() {
+            val result = selected()
+            result.save(this)
+            onSaved(result)
+        }
+        val preview = button(getString(R.string.screensaver_preview)).apply {
+            Cinema.primary(this)
+            setOnClickListener {
+                startActivity(Intent(this@SettingsActivity, ScreensaverPreviewActivity::class.java)
+                    .putExtra("seconds", duration.choice).putExtra("fade", fade.choice)
+                    .putExtra("shuffle", shuffle.choice))
+            }
+        }
+        dialog.pinTop(preview, 48, 4)
+        dialog.pinTop(Space(this), 8)
+        help(preview, "Play saved wallpapers with these settings. Press Back to return.")
+        help(duration, "Choose how long each image stays on screen. The TV controls when the screensaver starts.")
+        help(fade, "Fade gently between wallpapers or switch instantly.")
+        help(shuffle, "Mix the order each time the screensaver goes through your saved wallpapers.")
+        for (row in listOf(duration, fade, shuffle)) dialog.panel.put(row, 48)
+        dialog.boxScroll(menuBoxHeight(3, menuRowCapacity(294, 48), 48))
+        val app = getString(R.string.app_name)
+        val setup = navigation().apply {
+            setText(R.string.screensaver_setup)
+            icons(R.drawable.screensaver, R.drawable.arrow_right)
+            setOnClickListener {
+                save()
+                screensaverSetup()
+            }
+        }
+        help(setup, getString(R.string.screensaver_setup_hint))
+        dialog.pin(setup, 48, 6)
+        dialog.pin(hint, 46, 4)
+        val done = button("Done").apply {
+            setOnClickListener {
+                save()
+                dialog.dismiss()
+            }
+        }
+        help(done, getString(R.string.screensaver_done_hint, app))
+        dialog.pin(done, 48, 4)
+        dialog.open(preview, 420)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         immersive()
@@ -2901,7 +3017,7 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val left = CinemaColumn(this).apply {
-            setPadding(dp(10), dp(12), dp(10), dp(12))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             background = roundedBox(Cinema.sidebarFill, 20, Cinema.panelStroke)
             clipChildren = false
             clipToPadding = false
@@ -2937,7 +3053,7 @@ class SettingsActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(182), dp(27)))
             addView(Space(this@SettingsActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(label("Settings", 12, muted))
-        }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
         var mode = Mode.valueOf(prefs.getString("mode", Mode.SERVER.name)!!)
         var feed = Source.valueOf(prefs.getString("source", Source.TRENDING.name)!!)
         var media = runCatching {
@@ -2976,13 +3092,13 @@ class SettingsActivity : Activity() {
         }
         val connectionCard = groupCard()
         val dividerAfterMode = divider()
-        connectionCard.addView(switch, LinearLayout.LayoutParams(-1, dp(46)))
+        connectionCard.put(switch, 44)
         connectionCard.addView(dividerAfterMode, dividerParams())
         connectionCard.addView(address, LinearLayout.LayoutParams(-1, dp(44)).apply {
             topMargin = dp(1)
             bottomMargin = dp(2)
         })
-        connectionCard.addView(picker, LinearLayout.LayoutParams(-1, dp(46)))
+        connectionCard.put(picker, 44)
         left.addView(connectionCard, LinearLayout.LayoutParams(-1, -2))
 
         var savedAccounts: Set<String>? = null
@@ -3004,21 +3120,56 @@ class SettingsActivity : Activity() {
             setNew(true)
             showAppearance()
         }
+        val rotation = SettingRow(this).apply {
+            title = "Rotation"
+            setIcon(R.drawable.countdown)
+            setChevron(true)
+        }
+        fun showRotation() {
+            val selection = ArtworkSelection.saved(prefs.getString("artworkSelection", null))
+            rotation.setChoices(if (batch == 1) "1 image" else "$batch images", "${selection.label} per title")
+        }
+        showRotation()
+        val saver = SettingRow(this).apply {
+            title = getString(R.string.screensaver_title)
+            setIcon(R.drawable.screensaver)
+            setChevron(true)
+        }
+        fun showSaver(options: ScreensaverOptions) {
+            saver.setChoices(ScreensaverOptions.duration(options.seconds),
+                if (options.crossfade) "Crossfade" else "Cut")
+        }
+        showSaver(ScreensaverOptions.load(this))
+        saver.setOnClickListener {
+            prefs.edit().putBoolean("screensaverSeen", true).apply()
+            saver.setNew(false)
+            screensaverMenu(::showSaver)
+        }
+        val dividerAfterLibrary = divider()
+        connectionCard.addView(dividerAfterLibrary, dividerParams())
+        connectionCard.put(access, 44)
         val personalizationCard = groupCard()
-        val dividerAfterAccounts = divider()
-        personalizationCard.addView(access, LinearLayout.LayoutParams(-1, dp(46)))
-        personalizationCard.addView(dividerAfterAccounts, dividerParams())
-        personalizationCard.addView(style, LinearLayout.LayoutParams(-1, dp(46)))
+        val dividerAfterStyle = divider()
+        val dividerAfterRotation = divider()
+        personalizationCard.put(style, 44)
+        personalizationCard.addView(dividerAfterStyle, dividerParams())
+        personalizationCard.put(rotation, 44)
+        personalizationCard.addView(dividerAfterRotation, dividerParams())
+        personalizationCard.put(saver, 44)
         left.addView(personalizationCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         // Preserve the gap when a highlight or the address field already separates the rows.
         fun updateDividers() {
             dividerAfterMode.visibility = if (mode == Mode.SERVER || switch.hasFocus() || picker.hasFocus())
                 View.INVISIBLE else View.VISIBLE
-            dividerAfterAccounts.visibility = if (access.hasFocus() || style.hasFocus())
+            dividerAfterLibrary.visibility = if (picker.hasFocus() || access.hasFocus())
+                View.INVISIBLE else View.VISIBLE
+            dividerAfterStyle.visibility = if (style.hasFocus() || rotation.hasFocus())
+                View.INVISIBLE else View.VISIBLE
+            dividerAfterRotation.visibility = if (rotation.hasFocus() || saver.hasFocus())
                 View.INVISIBLE else View.VISIBLE
         }
-        for (row in listOf(switch, picker, access, style)) {
+        for (row in listOf(switch, picker, access, style, rotation, saver)) {
             row.setOnFocusChangeListener { _, _ -> updateDividers() }
         }
 
@@ -3031,7 +3182,6 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setLineSpacing(0f, 1.05f)
         }
-        left.addView(status, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
         val about = SettingRow(this).apply {
             title = "About Lobbycard"
             setIcon(R.drawable.info)
@@ -3046,6 +3196,8 @@ class SettingsActivity : Activity() {
                 prefs.getString(NewChanges.PREFS_WHATS_NEW_SEEN, "")))
             style.setNew(NewChanges.unseenAppearance(
                 prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, "")))
+            rotation.setNew(!prefs.getBoolean("rotationSeen", false))
+            saver.setNew(!prefs.getBoolean("screensaverSeen", false))
         }
         refreshNewDots = { updateNewDots() }
         updateNewDots()
@@ -3139,6 +3291,8 @@ class SettingsActivity : Activity() {
         exclude.visibility = View.GONE
         footer.addView(exclude, LinearLayout.LayoutParams(-2, dp(30)).apply { leftMargin = dp(14) })
         right.put(footer, 38, 8)
+        right.put(divider(), 1, 6)
+        right.put(status, 38, 4)
 
         fun generateLabel() = if (mode == Mode.SERVER) {
             if (prefs.contains("serverJob")) "View server progress" else "Generate on server"
@@ -3194,11 +3348,13 @@ class SettingsActivity : Activity() {
         var running = false
         var displayedFile: String? = null
         fun showCached() {
-            val excluded = prefs.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
-            val cards = rotationCards(prefs.all, familyOnly, excluded)
-                .filter { File(Wallpapers.folder(this), it.file).isFile }
+            val cards = Wallpapers.playableCards(this)
             if (cards.isEmpty()) {
                 preview.tag = null
+                displayedFile = null
+                preview.isFocusable = false
+                preview.setOnClickListener(null)
+                preview.isClickable = false
                 preview.setImageResource(R.drawable.scenery)
                 heading.text = "Wallpaper preview"
                 saved.visibility = View.GONE
@@ -3208,7 +3364,7 @@ class SettingsActivity : Activity() {
                 }
                 caption.text = if (familyOnly && savedAny)
                     "No family-rated wallpapers saved. Apply to generate."
-                else "Connect to preview your wallpapers."
+                else "Generate wallpapers to see them here."
                 hintsRow.visibility = View.GONE
                 exclude.visibility = View.GONE
                 return
@@ -3259,9 +3415,9 @@ class SettingsActivity : Activity() {
             }
             exclude.setOnClickListener {
                 val card = cards.getOrNull(index) ?: return@setOnClickListener
-                val confirmDialog = Menu("Exclude wallpaper")
+                val confirmDialog = Menu("Exclude title")
                 val confirmPanel = confirmDialog.panel
-                confirmPanel.put(label("Delete “${card.title}” and avoid generating it again?", 14, muted).apply {
+                confirmPanel.put(label("Remove all backdrops for “${card.title}” and exclude this title?", 14, muted).apply {
                     maxLines = 2
                 }, 54, 12)
                 val cancel = button("Cancel")
@@ -3287,10 +3443,9 @@ class SettingsActivity : Activity() {
                             }
                         }
                     }
-                    val last = cards.size <= 1
                     showCached()
                     status.text = "Excluded “$title”. It won’t be generated again."
-                    if (last) connect.requestFocus() else preview.requestFocus()
+                    if (displayedFile == null) connect.requestFocus() else preview.requestFocus()
                 }
                 confirmDialog.open(cancel, 460)
             }
@@ -3367,6 +3522,8 @@ class SettingsActivity : Activity() {
             connect.text = if (selected == Mode.SERVER) "Cancel request" else "Cancel"
             val requested = batch
             style.isEnabled = false
+            rotation.isEnabled = false
+            saver.isEnabled = false
             address.isEnabled = false
             Wallpapers.worker.execute {
                 val result = runCatching {
@@ -3395,6 +3552,8 @@ class SettingsActivity : Activity() {
                     picker.isEnabled = true
                     access.isEnabled = true
                     style.isEnabled = true
+                    rotation.isEnabled = true
+                    saver.isEnabled = true
                     address.isEnabled = true
                     connect.requestFocus()
                     result.onSuccess { count ->
@@ -3430,10 +3589,74 @@ class SettingsActivity : Activity() {
             }
         }
         style.setOnClickListener {
-            val dialog = Menu("Appearance and rotation")
-            val panel = dialog.panel
+            val dialog = Menu("Appearance")
             val sizeRow = ChoiceRow(this, "Resolution", Resolution.entries, size) { it.label }
+            val done = button("Done")
+            val hint = label("", 12, muted)
+            fun setHint(value: String) { hint.text = navHint(value) }
+            fun sizeHint() = when {
+                sizeRow.choice == Resolution.UHD -> "3840 × 2160. Best detail on a 4K display."
+                mode == Mode.SERVER -> "1920 × 1080. The TV downsizes the server image."
+                else -> "1920 × 1080. Faster rendering and lower memory use."
+            }
+            var newLook = NewChanges.unseenAppearance(
+                prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, ""))
+            val look = navigation().apply {
+                Cinema.primary(this)
+                textSize = 17f
+                text = if (newLook) boxed("Customize look", "New") else "Customize look"
+                icons(R.drawable.sparkles, R.drawable.arrow_right)
+                setOnFocusChangeListener { _, focused ->
+                    if (focused) setHint("Preview themes, artwork, ratings and streaming logos.")
+                }
+            }
+            dialog.pinTop(look, 52, 4)
+            dialog.pinTop(Space(this), 8)
+            look.setOnClickListener {
+                if (newLook) {
+                    newLook = false
+                    prefs.edit().putString(NewChanges.PREFS_APPEARANCE_SEEN,
+                        NewChanges.APPEARANCE_VERSION).apply()
+                    look.text = "Customize look"
+                    refreshNewDots?.invoke()
+                }
+                val card = Wallpapers.playableCards(this).find { it.file == displayedFile }
+                lookMenu(theme, card) { savedTheme ->
+                    theme = savedTheme
+                    style.showAppearance()
+                    val message = "Look saved. Generate wallpapers to apply it."
+                    setHint(message)
+                    status.text = message
+                }
+            }
+            dialog.panel.put(sizeRow, 48)
+            dialog.boxScroll(menuBoxHeight(1, 1, 48))
+            sizeRow.setOnFocusChangeListener { _, focused -> if (focused) setHint(sizeHint()) }
+            sizeRow.changed = { setHint(sizeHint()) }
+            dialog.pin(hint, 42, 4)
+            dialog.pin(done, 48, 4)
+            done.setOnFocusChangeListener { _, focused ->
+                if (focused) setHint("Generate wallpapers to apply changes to your look or resolution.")
+            }
+            done.setOnClickListener {
+                if (size != sizeRow.choice) {
+                    size = sizeRow.choice
+                    style.showAppearance()
+                    status.setText(R.string.resolution_changed)
+                    connect.requestFocus()
+                }
+                dialog.dismiss()
+            }
+            dialog.open(look, 400)
+        }
+        rotation.setOnClickListener {
+            prefs.edit().putBoolean("rotationSeen", true).apply()
+            rotation.setNew(false)
+            val dialog = Menu("Rotation")
+            val panel = dialog.panel
             val amount = ChoiceRow(this, "Batch size", (1..100).toList(), batch, continuous = true) { it.toString() }
+            val selectedArtwork = ArtworkSelection.saved(prefs.getString("artworkSelection", null))
+            val artwork = ChoiceRow(this, "Backdrops per title", ArtworkSelection.entries, selectedArtwork) { it.label }
             val intervals = listOf(10, 30, 60, 360, 0)
             val timer = ChoiceRow(this, "Refresh titles", intervals, prefs.getInt("interval", 10)) { minutes ->
                 when (minutes) {
@@ -3459,53 +3682,26 @@ class SettingsActivity : Activity() {
             val done = button("Done")
             val hint = label("", 12, muted)
             fun setHint(value: String) { hint.text = navHint(value) }
-            fun sizeHint() = when {
-                sizeRow.choice == Resolution.UHD -> "3840 × 2160. Best detail on a 4K display."
-                mode == Mode.SERVER -> "1920 × 1080. The TV downsizes the server image."
-                else -> "1920 × 1080. Faster rendering and lower memory use."
-            }
             fun row(button: Button, help: () -> String) {
                 panel.put(button, 48)
-                button.setOnFocusChangeListener { _, focused -> if (focused) setHint(help()) }
-            }
-            var newLook = NewChanges.unseenAppearance(
-                prefs.getString(NewChanges.PREFS_APPEARANCE_SEEN, ""))
-            val look = navigation().apply {
-                Cinema.primary(this)
-                textSize = 17f
-                text = if (newLook) boxed("Customize look", "New") else "Customize look"
-                icons(R.drawable.sparkles, R.drawable.arrow_right)
-                setOnFocusChangeListener { _, focused ->
-                    if (focused) setHint("Preview themes, artwork, ratings and streaming logos.")
+                button.setOnFocusChangeListener { view, focused ->
+                    if (focused) {
+                        dialog.alignListEdge(view)
+                        setHint(help())
+                    }
                 }
             }
-            dialog.pinTop(look, 52, 4)
-            dialog.pinTop(Space(this), 8)
-            look.setOnClickListener {
-                if (newLook) {
-                    newLook = false
-                    prefs.edit().putString(NewChanges.PREFS_APPEARANCE_SEEN,
-                        NewChanges.APPEARANCE_VERSION).apply()
-                    look.text = "Customize look"
-                    refreshNewDots?.invoke()
-                }
-                val card = cachedCards(prefs.all).find {
-                    it.file == displayedFile && (!familyRow.choice || isFamilyRated(it.cert))
-                }
-                lookMenu(theme, card) { savedTheme ->
-                    theme = savedTheme
-                    style.showAppearance()
-                    val message = "Look saved. Generate wallpapers to apply it."
-                    setHint(message)
-                    status.text = message
-                }
-            }
-            row(sizeRow) { sizeHint() }
-            sizeRow.changed = { setHint(sizeHint()) }
-            row(amount) { "← → adjusts by one. OK cycles through presets." }
+            row(amount) { "Total wallpapers, including extra backdrops. OK cycles through presets." }
             amount.setOnClickListener {
                 amount.pick(listOf(1, 5, 10, 20, 40, 60, 100).firstOrNull { it > amount.choice } ?: 1)
             }
+            fun artworkHint() = when (artwork.choice) {
+                ArtworkSelection.PRIMARY -> "Use the main TMDB backdrop for each title."
+                ArtworkSelection.RANDOM -> "Pick one image per title on each generation. Avoid the last image when possible."
+                else -> "Use up to ${artwork.choice.maximum} images per title. Batch size still limits the total."
+            }
+            row(artwork) { artworkHint() }
+            artwork.changed = { setHint(artworkHint()) }
             val refreshHelp = "How often to fetch a new title for the rotation. Your launcher controls when wallpapers change."
             row(timer) { refreshHelp }
             timer.changed = { setHint(refreshHelp) }
@@ -3514,35 +3710,34 @@ class SettingsActivity : Activity() {
             val familyHelp = "Avoid non-family titles. Allows G, PG, TV-Y, TV-Y7, TV-G and TV-PG."
             row(familyRow) { familyHelp }
             familyRow.changed = { setHint(familyHelp) }
-            // Header (80), pinned Look action (64) and footer (98) stay outside the list.
-            dialog.boxScroll(menuBoxHeight(5, menuRowCapacity(242, 48), 48))
+            dialog.boxScroll(menuBoxHeight(panel.childCount, menuRowCapacity(178, 48), 48))
             dialog.pin(hint, 42, 4)
             dialog.pin(done, 48, 4)
-            val doneHelp = "Timing saves now. Apply a preview to change the wallpaper."
+            val doneHelp = "Save settings. Generate wallpapers to apply artwork changes."
             done.setOnFocusChangeListener { _, focused -> if (focused) setHint(doneHelp) }
             done.setOnClickListener {
                 val chosenFamily = familyRow.choice
                 val familyChanged = chosenFamily != familyOnly
                 prefs.edit().putInt("interval", timer.choice)
+                    .putString("artworkSelection", artwork.choice.name)
                     .putInt("autoGenerate", autoRow.choice)
                     .putBoolean("familyOnly", chosenFamily).apply()
                 familyOnly = chosenFamily
                 dialog.dismiss()
-                if (size != sizeRow.choice || batch != amount.choice || familyChanged) {
+                if (batch != amount.choice || familyChanged || artwork.choice != selectedArtwork) {
                     batch = amount.choice
-                    size = sizeRow.choice
-                    style.showAppearance()
+                    showRotation()
                     connect.text = generateLabel()
                     if (familyChanged) showCached()
                     status.text = when {
-                        familyChanged && chosenFamily -> "Family ratings on. Apply to generate family-rated wallpapers."
-                        familyChanged -> "Family ratings off. Apply to update the preview."
-                        else -> "Apply to update the preview and wallpaper."
+                        familyChanged && chosenFamily -> "Family ratings on. Generate to refresh your wallpapers."
+                        familyChanged -> "Family ratings off. Generate to refresh your wallpapers."
+                        else -> "Generate wallpapers to apply your changes."
                     }
                     connect.requestFocus()
                 }
             }
-            dialog.open(look, 400)
+            dialog.open(amount, 400)
         }
         connect.setOnClickListener { refresh() }
         address.setOnEditorActionListener { _, _, _ -> picker.requestFocus(); false }

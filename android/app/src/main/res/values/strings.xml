@@ -4,5 +4,20 @@
     <string name="region_search">Search by country name or code</string>
     <string name="region_no_results">No matching regions. Try another name or code.</string>
     <string name="region_value">Region   ·   %1$s</string>
+    <string name="screensaver_title">Screensaver</string>
+    <string name="screensaver_preview">Preview screensaver</string>
+    <string name="screensaver_empty">Generate wallpapers before previewing the screensaver.</string>
+    <string name="screensaver_settings">TV screensaver settings</string>
+    <string name="screensaver_setup">Set up on TV</string>
+    <string name="screensaver_setup_hint">Save and open the Android TV and Google TV setup guide.</string>
+    <string name="screensaver_done_hint">Save playback settings. Use Set up on TV to activate %1$s.</string>
+    <string name="screensaver_google_tv">Only see Ambient Mode?</string>
+    <string name="screensaver_scan">Some Google TVs hide the screensaver picker. Scan for steps to select Lobbycard with a computer and restore your previous screensaver.</string>
+    <string name="screensaver_guide">Scan for the Google TV screensaver guide</string>
+    <string name="screensaver_guide_path">GitHub · prsmstudio/lobbycard\ndocs/screensaver.md</string>
+    <string name="screensaver_select">Open TV screensaver settings and choose %1$s if listed. The TV controls when it starts.</string>
+    <string name="screensaver_no_shortcut">This TV has no screensaver shortcut. Scan the guide for Google TV setup.</string>
+    <string name="screensaver_restricted">This TV restricts screensaver settings. Scan the guide for other options.</string>
+    <string name="resolution_changed">Generate wallpapers to apply the new resolution.</string>
     <string name="plugin_uuid" translatable="false">32522bf3-3117-4368-a16b-16cbfc96f896</string>
 </resources>

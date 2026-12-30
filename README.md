@@ -1,16 +1,16 @@
 # Lobbycard
 
-Lobbycard turns movies and TV shows into rotating wallpapers for **Projectivy Launcher on Android TV**. Choose full-screen artwork or add the title, runtime, ratings and more. Generate wallpapers on your TV or a self-hosted Docker server.
+Lobbycard turns movies and TV shows into an **Android TV screensaver** and rotating wallpapers for **Projectivy Launcher**. Choose full-screen artwork or add the title, runtime, ratings and more. Generate wallpapers on your TV or a self-hosted Docker server.
 
-[**Download Lobbycard 1.4.0 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.4.0/lobbycard-1.4.0.apk) · [Release notes and other APKs](https://github.com/prsmstudio/lobbycard/releases/tag/v1.4.0) · [Docker setup](server/README.md)
+[**Download Lobbycard 1.5.0 for Android TV**](https://github.com/prsmstudio/lobbycard/releases/download/v1.5.0/lobbycard-1.5.0.apk) · [Release notes and other APKs](https://github.com/prsmstudio/lobbycard/releases/tag/v1.5.0) · [Screensaver setup](docs/screensaver.md) · [Docker setup](server/README.md)
 
 ![Android TV home screen with Lobbycard’s The Godfather wallpaper behind the app row](docs/godfather-lobbycard.jpg)
 
-**Current version: 1.4.0.** If you use 0.9.x or 1.0.0, install 1.4.0 manually over the signed app once. If you use 1.0.1 or later, select the update banner or open **About Lobbycard → Check for updates** on the TV.
+**Current version: 1.5.0.** If you use 0.9.x or 1.0.0, install 1.5.0 manually over the signed app once. If you use 1.0.1 or later, select the update banner or open **About Lobbycard → Check for updates** on the TV.
 
 ## Quick start
 
-You’ll need Android TV 8.0 or later and **Projectivy Launcher Premium** for wallpaper rotation.
+You’ll need Android TV 8.0 or later. **Projectivy Launcher Premium** is required for launcher wallpaper rotation. The screensaver works independently.
 
 | Setup | What you need |
 | --- | --- |
@@ -23,10 +23,10 @@ Get a key from [TMDB account settings](https://www.themoviedb.org/settings/api).
 
 ### Android TV app
 
-1. Download the [universal APK](https://github.com/prsmstudio/lobbycard/releases/download/v1.4.0/lobbycard-1.4.0.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
+1. Download the [universal APK](https://github.com/prsmstudio/lobbycard/releases/download/v1.5.0/lobbycard-1.5.0.apk) on your TV or transfer it from another device. Open it and allow the downloader or file manager to install unknown apps if prompted.
 2. Open **Lobbycard → Accounts → TMDB** and enter your API key or read token.
 3. Choose **Mode → Standalone** or [connect to your server](#connect-the-tv-to-the-docker-server). Select a source under **Library**. In **Appearance → Customize look → Backdrop**, choose Color or Dark, save the look and generate your first batch.
-4. Select **Lobbycard** as the wallpaper provider in Projectivy Launcher Premium.
+4. Open **Screensaver → Preview screensaver**, then **Set up on TV**. If your Google TV only offers Ambient Mode sources, follow the [screensaver guide](docs/screensaver.md). For launcher wallpapers, select **Lobbycard** as the wallpaper provider in Projectivy Launcher Premium.
 
 For Trakt, Simkl, WeTrakr or Plex, open **Accounts**, choose the service and scan its QR code. Approve the connection on your phone. The official APK includes the public client IDs for Trakt, Simkl and WeTrakr.
 
@@ -34,7 +34,7 @@ For Trakt, Simkl, WeTrakr or Plex, open **Accounts**, choose the service and sca
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.4.0.apk
+adb install -r lobbycard-1.5.0.apk
 ```
 
 ### Update on the TV
@@ -54,7 +54,7 @@ Use the GitHub Container Registry image when the compose file is not inside the 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.4.0
+    image: ghcr.io/prsmstudio/lobbycard:1.5.0
     container_name: lobbycard
     ports:
       - "5003:5000"
@@ -121,6 +121,8 @@ Choose **Mode → Standalone** on the TV. Open **Accounts → TMDB** and enter a
 
 ## Features
 
+- **Screensaver**: Play saved wallpapers in order or shuffle them. Choose crossfades or instant cuts and a duration from 10 seconds to 5 minutes.
+- **Multiple backdrops**: In **Rotation → Backdrops per title**, choose 1 (default), 2, 3, 5 or 1 random. Batch size limits the total number of wallpapers. Update to server 1.5.0 before choosing extra or random backdrops in Server mode.
 - **Customize look**: Open **Appearance → Customize look**. On **Edit**, press Left or Right to choose a section and Down to adjust its settings. Save and generate wallpapers to apply.
 - **Backdrop**: **Artwork only** fills the screen with the original artwork and preserves your other settings. For independent control, switch off **Show information** to hide text and badges, or **Gradient** to remove shading and fill the screen at full brightness. With Gradient on, **Edit → Adjustments** controls artwork size, gradient strength and Color grain. A strength of 0% still keeps the original edge fade. Use server 1.4.0 or later for these controls.
 - **Rating boxes**: Preview five glass and outline finishes up close or on the full wallpaper. Adjust corner radius, strength and tint. These settings also style release dates and streaming logos. Use server 1.3.0 for the updated Liquid glass finish.

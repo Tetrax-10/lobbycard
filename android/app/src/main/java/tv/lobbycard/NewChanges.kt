@@ -3,7 +3,7 @@ package tv.lobbycard
 /** Unseen release changes that can show a blue dot until the matching screen is opened. */
 internal object NewChanges {
     /** Bump only for new notes. Maintenance updates share the previous feature release's dots. */
-    const val NOTES_VERSION = "1.4.0"
+    const val NOTES_VERSION = "1.5.0"
 
     /** Version that introduced artwork controls in Appearance. */
     const val APPEARANCE_VERSION = "1.4.0"
@@ -13,7 +13,8 @@ internal object NewChanges {
 
     private val ARCHIVED_NOTES = mapOf(
         "1.2.1" to "1.2.1", "1.2.2" to "1.2.2",
-        "1.3.0" to "1.3.0", "1.3.1" to "1.3.0"
+        "1.3.0" to "1.3.0", "1.3.1" to "1.3.0",
+        "1.4.0" to "1.4.0"
     )
 
     fun baseVersion(versionName: String = BuildConfig.VERSION_NAME) = versionName.substringBefore("-")

@@ -1328,7 +1328,7 @@ def resolve_tmdb_from_tvdb(tvdb_id):
     return None
 
 
-def get_tmdb_details(tmdb_id, is_movie, options=None):
+def get_tmdb_details(tmdb_id, is_movie, options=None, *, include_images=False):
     media_type = "movie" if is_movie else "tv"
     append = []
     if options and options["mode"] != "OFF":
@@ -1336,10 +1336,12 @@ def get_tmdb_details(tmdb_id, is_movie, options=None):
             append.append("release_dates")
         if options["streaming"] or options["purchases"]:
             append.append("watch/providers")
-    data = fetch_json(
-        f"{TMDB_BASE_URL}/{media_type}/{tmdb_id}?language={LANGUAGE}",
-        {"append_to_response": ",".join(append)} if append else None,
-    )
+    if include_images:
+        append.append("images")
+    params = {"append_to_response": ",".join(append)} if append else {}
+    if include_images:
+        params["include_image_language"] = "en,null"
+    data = fetch_json(f"{TMDB_BASE_URL}/{media_type}/{tmdb_id}?language={LANGUAGE}", params or None)
     release_str = data.get("release_date") or data.get("first_air_date") or ""
     return {
         "title": data.get("title") or data.get("name", ""),
@@ -1355,6 +1357,7 @@ def get_tmdb_details(tmdb_id, is_movie, options=None):
         "runtime": data.get("runtime"),
         "seasons": data.get("number_of_seasons"),
         "backdrop_path": data.get("backdrop_path"),
+        "backdrops": {image.get("file_path") for image in (data.get("images") or {}).get("backdrops", [])},
         "director": get_director(tmdb_id, is_movie),
     }
 
@@ -1867,6 +1870,16 @@ def generation_sources():
     return sources
 
 
+def artwork_id(item):
+    """Legacy entries identify a title; explicitly selected stills also identify the TMDB file."""
+    title = (item.get("tmdb_id"), item.get("is_movie"))
+    return (*title, item["backdrop"]) if item.get("backdrop") else title
+
+
+def artwork_path(item):
+    return ("movie/" if item.get("is_movie") else "tv/") + str(item.get("tmdb_id")) + (item.get("backdrop") or "")
+
+
 def run_generation(batch_size=None, family_only=False, source_id=None, titles=None, theme=None,
                    published=None, cancelled=None, look=None, local_day=None):
     active_look = looks.normalized(look) if look is not None else looks.load_look()
@@ -1931,7 +1944,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
 
     # everything the sources list right now is "active"; refresh it without any network calls
     active = set()
-    index = {(v.get("tmdb_id"), v.get("is_movie")): k for k, v in memory.items()}
+    index = {artwork_id(v): k for k, v in memory.items()}
     for entry, names in entry_sources.items():
         if entry in index:
             tag_entry(memory, index[entry], names, active)
@@ -1957,7 +1970,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
         retired = []
         if titles is not None:
             candidates = [k for k, v in memory.items() if "TV selection" in (v.get("seen") or {})
-                          and (v.get("tmdb_id"), v.get("is_movie")) not in selected]
+                          and artwork_id(v) not in selected]
             candidates.sort(key=lambda k: memory[k].get("last_processed", ""))
             excess = sum("TV selection" in (v.get("seen") or {}) for v in memory.values()) - len(selected)
             count = max(0, excess) if len(ready) == len(selected) else int(excess > 0)
@@ -1969,29 +1982,50 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
         if published:
             published(memory[key])
 
-    for tmdb_id, is_movie in unique_entries:
+    # Interleaved variants share title metadata and ratings, but never share output files.
+    metadata = {}
+    for entry in unique_entries:
+        tmdb_id, is_movie = entry[:2]
+        backdrop = entry[2] if len(entry) == 3 else None
         if cancelled and cancelled():
             break
         try:
-            names = entry_sources[(tmdb_id, is_movie)]
-            details = get_tmdb_details(tmdb_id, is_movie, options if needs_scores else None)
+            names = entry_sources[entry]
+            media_type = "movie" if is_movie else "tv"
+            base = entry[:2]
+            info = metadata.get(base)
+            if info is None:
+                details = get_tmdb_details(tmdb_id, is_movie, options if needs_scores else None,
+                                           **({"include_images": True} if backdrop else {}))
+                info = {"details": details}
+                if backdrop:
+                    metadata[base] = info
+            details = info["details"]
             title   = details["title"]
 
             if title in excluded:
                 print(f"[Skip] Excluded: {title}")
                 continue
 
-            if not details["backdrop_path"]:
+            if backdrop and backdrop != details["backdrop_path"] and backdrop not in details.get("backdrops", ()):
+                print(f"[Skip] Backdrop no longer listed for {media_type}/{tmdb_id}")
+                continue
+            image_path = backdrop or details["backdrop_path"]
+            if not image_path:
                 print(f"[Skip] No backdrop: {title}")
                 continue
 
-            media_type    = "movie" if is_movie else "tv"
-            imdb_id       = get_imdb_id(media_type, tmdb_id)
-            certification = get_movie_certification(tmdb_id) if is_movie else get_tv_certification(tmdb_id)
+            if "certification" not in info:
+                info["imdb"] = get_imdb_id(media_type, tmdb_id)
+                info["certification"] = get_movie_certification(tmdb_id) if is_movie else get_tv_certification(tmdb_id)
+            imdb_id = info["imdb"]
+            certification = info["certification"]
             if family_only and not is_family_certification(certification):
                 print(f"[Skip] Not family rated ({certification or 'unrated'}): {title}")
                 continue
-            ratings = ratings_for(imdb_id, tmdb_id, is_movie) if needs_scores else {}
+            if "ratings" not in info:
+                info["ratings"] = ratings_for(imdb_id, tmdb_id, is_movie) if needs_scores else {}
+            ratings = info["ratings"]
 
             values = _rating_values(ratings, details["tmdb_rating"])
             visible = looks.visible_ratings(active_look["ratings"], is_movie, values)
@@ -2005,7 +2039,10 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 print(f"[Skip] Not enough ratings ({rating_count}/2): {title}")
                 continue
 
-            cache_key         = imdb_id or index.get((tmdb_id, is_movie)) or f"tmdb_{media_type}_{tmdb_id}"
+            cache_key = imdb_id or index.get(entry) or f"tmdb_{media_type}_{tmdb_id}"
+            if backdrop:
+                token = hashlib.sha256(backdrop.encode()).hexdigest()[:20]
+                cache_key = f"{media_type}-{tmdb_id}-{token}"
             if not show_info:
                 rows = []
                 values = {}
@@ -2016,6 +2053,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             if "theme_hashes" not in cached:
                 hashes = dict.fromkeys(("color", "dark"), cached.get("ratings_hash"))
             filename = os.path.basename(cached.get("image_path") or "")
+            if backdrop and not filename:
+                filename = f"{cache_key}.jpg"
             variants = [("color", DIR_COLOR, VARIANT_COLOR), ("dark", DIR_DARK, VARIANT_DARK)]
             needed = [key for key, folder, enabled in variants
                       if enabled and theme in (None, key.upper()) and
@@ -2036,7 +2075,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             saved_files = process_item(
                 output_name   = filename if filename.endswith(".jpg") else None,
                 theme         = needed[0].upper() if len(needed) == 1 else None,
-                image_url     = f"{TMDB_IMG_BASE}{details['backdrop_path']}",
+                image_url     = f"{TMDB_IMG_BASE}{image_path}",
                 title         = title,
                 is_movie      = is_movie,
                 genre         = details["genre"],
@@ -2062,6 +2101,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             memory[cache_key] = {
                 "title":          title,
                 "tmdb_id":        tmdb_id,
+                **({"backdrop": backdrop} if backdrop else {}),
                 "is_movie":       is_movie,
                 "last_processed": _now(),
                 "ratings_hash":   r_hash,

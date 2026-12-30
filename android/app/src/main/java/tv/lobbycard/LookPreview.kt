@@ -88,13 +88,13 @@ internal class LookPreview(
 
     fun load(card: CachedCard?) {
         val path = card?.id ?: return
-        val id = path.substringAfter('/').toIntOrNull() ?: return
-        if (path.substringBefore('/') !in listOf("movie", "tv") || !Vault.configured(context)) return
+        val id = runCatching { TitleId.fromArtworkKey(path) }.getOrNull() ?: return
+        if (!Vault.configured(context)) return
         loading = true
         Wallpapers.worker.execute {
             if (closed) return@execute
             val input = runCatching {
-                renderer.preparePreview(Catalog(Vault.load(context)), TitleId(path.startsWith("movie/"), id))
+                renderer.preparePreview(Catalog(Vault.load(context)), id)
             }.onFailure { Log.w("Lobbycard", "Look sample fallback: ${it.javaClass.simpleName}") }.getOrNull()
             activity.runOnUiThread {
                 if (closed || activity.isDestroyed) return@runOnUiThread

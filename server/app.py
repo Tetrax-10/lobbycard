@@ -8,7 +8,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import access
 import gallery
 import look
-from wallpaper_engine import load_memory, is_family_certification
+from wallpaper_engine import artwork_id, artwork_path, load_memory, is_family_certification
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
@@ -110,7 +110,7 @@ def wallpaper_status():
     source_label = None if source_id == "all" else sources[source_id]
     choices = [(item, name) for item, name in available(memory, theme)
                if matches(item) and source_matches(item, source_label)
-               and (titles is None or (item.get("tmdb_id"), item.get("is_movie")) in titles)]
+               and (titles is None or artwork_id(item) in titles)]
     if not choices:
         return jsonify(error="No matching wallpapers"), 404
     if titles is not None and request.args.get("batch") == "1":
@@ -120,7 +120,7 @@ def wallpaper_status():
 
 def wallpaper_data(item, filename, theme):
     return dict(
-        path=("movie/" if item.get("is_movie") else "tv/") + str(item.get("tmdb_id")),
+        path=artwork_path(item),
         imageUrl=url_for("serve_image", filename=filename, theme=theme or None, _external=True),
         actionUrl=item.get("deep_link") or "",
         title=item.get("title"), year=item.get("year"), genre=item.get("genre"),
