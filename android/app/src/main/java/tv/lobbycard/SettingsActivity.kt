@@ -2100,13 +2100,21 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.wallpaper, "Preview the details",
                     "Open Customize look → Rating boxes for a close-up or full preview. Find size and name controls in Size & labels.")
             }
-            else -> {
+            "1.3.0" -> {
                 feature(R.drawable.mode, "A clearer Settings screen",
                     "Mode, Library, Accounts and Appearance now sit in grouped rows with blue dots for unseen changes.")
                 feature(R.drawable.star, "Refined Liquid glass",
                     "Every box in a row shares one glass tint, so the first badge no longer stands out from the rest.")
                 feature(R.drawable.wallpaper, "Calmer focus",
                     "Selected rows and buttons highlight in orange without growing past their cards.")
+            }
+            else -> {
+                feature(R.drawable.wallpaper, "Artwork only",
+                    "Open Appearance → Customize look and turn on Artwork only for a full-screen image. Turn it off to restore your settings.")
+                feature(R.drawable.mode, "Choose what stays visible",
+                    "Hide titles and details with Show information, or turn off Gradient for full brightness without edge fading.")
+                feature(R.drawable.sparkles, "Fine-tune the backdrop",
+                    "With Gradient on, select Adjustments to change artwork size, shading and Color grain. Save and generate to apply.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }
@@ -2515,7 +2523,8 @@ class SettingsActivity : Activity() {
     }
 
     private enum class LookPage(val title: String) {
-        BACKDROP("Backdrop"), BOXES("Rating boxes"), SIZES("Size & labels"), MOVIES("Movie ratings"), TV("TV ratings"),
+        BACKDROP("Backdrop"), ADJUSTMENTS("Adjustments"), BOXES("Rating boxes"), SIZES("Size & labels"),
+        MOVIES("Movie ratings"), TV("TV ratings"),
         FALLBACK("Rating fallback"), RELEASE("Availability"), STREAMING("Where to watch")
     }
 
@@ -2569,7 +2578,7 @@ class SettingsActivity : Activity() {
         var closeUp = true
         fun refreshPreview() {
             val movie = when (category.choice) {
-                LookPage.BACKDROP -> null
+                LookPage.BACKDROP, LookPage.ADJUSTMENTS -> null
                 LookPage.BOXES -> return preview.update(draft, draftTheme, draft.movieRatings.isNotEmpty(),
                     if (closeUp) LookPreview.Example.BOXES else null)
                 LookPage.SIZES -> draft.movieRatings.isNotEmpty()
@@ -2581,6 +2590,8 @@ class SettingsActivity : Activity() {
             }
             preview.update(draft, draftTheme, movie)
         }
+        var updateGrain: () -> Unit = {}
+        var initial: View = category
         fun page(section: LookPage): View {
             val controls = CinemaColumn(this).apply { gravity = Gravity.TOP }
             fun slider(title: String, range: IntRange, value: Int, unit: String, tip: String,
@@ -2595,26 +2606,68 @@ class SettingsActivity : Activity() {
                 return row
             }
             if (section == LookPage.BACKDROP) {
+                fun toggle(title: String, value: Boolean, tip: String): ChoiceRow<Boolean> {
+                    val row = ChoiceRow(this, title, listOf(false, true), value) { if (it) "On" else "Off" }
+                    controls.put(row, 48, 2)
+                    help(row, "OK  $tip")
+                    return row
+                }
+                val artwork = toggle("Artwork only", draft.artworkOnly,
+                    "Fill the screen with the original artwork. Switch off to restore your settings.")
+                val info = toggle("Show information", draft.showInformation,
+                    "Show the title, logo, ratings, details and synopsis.")
+                val gradient = toggle("Gradient", draft.gradientEnabled,
+                    "Switch off for full brightness, no fading and an edge-to-edge image.")
                 val themeRow = ChoiceRow(this, "Theme", Theme.entries, draftTheme) {
                     if (it == Theme.COLOR) "Color" else "Dark"
                 }
                 controls.put(themeRow, 48, 2)
                 help(themeRow, "← →  Choose a background drawn from the artwork or a dark background.")
-                slider("Artwork size", 66..100, Math.round(draft.backdropScale * 100), "%",
-                    "Shrink toward the top right to reveal more background.") { draft.copy(backdropScale = it / 100f) }
-                slider("Gradient", 0..200, draft.gradient, "%",
-                    "Darken the left and bottom edges of the artwork.") { draft.copy(gradient = it) }
-                val grain = slider("Grain", Look.MIN_GRAIN..Look.MAX_GRAIN, draft.grain, "",
-                    "Adjust the texture of the color background.") { draft.copy(grain = it) }
-                fun showGrain() {
-                    grain.visibility = if (draftTheme == Theme.COLOR) View.VISIBLE else View.GONE
+                val note = label("", 13, muted)
+                controls.put(note, 48, 2)
+                fun updateBackdrop() {
+                    info.visibility = if (draft.artworkOnly) View.GONE else View.VISIBLE
+                    gradient.visibility = info.visibility
+                    themeRow.visibility = if (draft.drawsGradient) View.VISIBLE else View.GONE
+                    note.text = when {
+                        draft.artworkOnly -> "Switch off to edit your other settings."
+                        draft.drawsGradient -> "Edit → Adjustments for size and shading."
+                        else -> "Turn on Gradient to adjust size and theme."
+                    }
+                    category.setSections(sections.filter {
+                        when (it) {
+                            LookPage.BACKDROP -> true
+                            LookPage.ADJUSTMENTS -> draft.drawsGradient
+                            else -> draft.drawsInformation
+                        }
+                    })
+                    initial = if (category.isFocusable) category else artwork
                 }
-                themeRow.changed = {
-                    draftTheme = themeRow.choice
-                    showGrain()
+                fun change(look: Look) {
+                    draft = look
+                    updateBackdrop()
                     refreshPreview()
                 }
-                showGrain()
+                artwork.changed = { change(draft.copy(artworkOnly = artwork.choice)) }
+                info.changed = { change(draft.copy(showInformation = info.choice)) }
+                gradient.changed = { change(draft.copy(gradientEnabled = gradient.choice)) }
+                themeRow.changed = {
+                    draftTheme = themeRow.choice
+                    updateGrain()
+                    refreshPreview()
+                }
+                updateBackdrop()
+            } else if (section == LookPage.ADJUSTMENTS) {
+                slider("Artwork size", 66..100, Math.round(draft.backdropScale * 100), "%",
+                    "Shrink toward the top right to reveal more background.") { draft.copy(backdropScale = it / 100f) }
+                slider("Gradient strength", Look.MIN_GRADIENT..Look.MAX_GRADIENT, draft.gradient, "%",
+                    "Adjust shading. For no fading, switch off Gradient in Backdrop.") { draft.copy(gradient = it) }
+                val grain = slider("Grain", Look.MIN_GRAIN..Look.MAX_GRAIN, draft.grain, "",
+                    "Adjust the texture of the color background.") { draft.copy(grain = it) }
+                updateGrain = {
+                    grain.visibility = if (draftTheme == Theme.COLOR) View.VISIBLE else View.GONE
+                }
+                updateGrain()
             } else if (section == LookPage.BOXES) {
                 val finish = ChoiceRow(this, "Finish", BoxFinish.entries, draft.boxStyle.finish) { it.title }
                 controls.put(finish, 48, 2)
@@ -2809,7 +2862,7 @@ class SettingsActivity : Activity() {
         }
         cancel.setOnClickListener { dialog.dismiss() }
         dialog.setOnDismissListener { preview.close() }
-        dialog.open(category, 840)
+        dialog.open(initial, 840)
         preview.load(card)
         showControls()
     }
@@ -2893,7 +2946,7 @@ class SettingsActivity : Activity() {
         if (feed == Source.LETTERBOXD_LIST) {
             LetterboxdLists.active(this)?.let { media = LetterboxdLists.media(this, it.path) }
         }
-        fun SettingRow.showAppearance() = setChoices(theme.name, size.label)
+        fun SettingRow.showAppearance() = setChoices(Look.load(this@SettingsActivity).backdropLabel(theme), size.label)
         val switch = SettingRow(this).apply {
             title = "Mode"
             setIcon(R.drawable.mode)
@@ -3302,7 +3355,8 @@ class SettingsActivity : Activity() {
             }
             val chosen = theme
             val output = size
-            status.text = if (selected == Mode.SERVER) "Sending ${chosenSource.display} to the server…" else "Generating ${output.label} ${theme.name} on this TV…"
+            status.text = if (selected == Mode.SERVER) "Sending ${chosenSource.display} to the server…"
+                else "Generating ${output.label} wallpapers on this TV…"
             switch.isEnabled = false
             picker.isEnabled = false
             access.isEnabled = false

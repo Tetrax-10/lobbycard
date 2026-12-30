@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NewChangesTest {
+    @Test fun artworkReleaseShowsBothIndicatorsOnceAfterTheBadgePatch() {
+        assertTrue(UpdateChecker.isNewer("1.4.0", "1.3.1"))
+        for (version in listOf("1.4.0", "1.4.0-beta.1")) {
+            assertEquals("1.4.0", NewChanges.notesVersion(version))
+            assertTrue(NewChanges.unseenWhatsNew("1.3.0", version))
+            assertTrue(NewChanges.unseenAppearance("1.3.0", version))
+            assertFalse(NewChanges.unseenWhatsNew("1.4.0", version))
+            assertFalse(NewChanges.unseenAppearance("1.4.0", version))
+        }
+    }
+
     @Test fun badgePatchKeepsFeatureNotesAndBothSeenStates() {
         val patch = "1.3.1"
         assertEquals("1.3.0", NewChanges.notesVersion(patch))

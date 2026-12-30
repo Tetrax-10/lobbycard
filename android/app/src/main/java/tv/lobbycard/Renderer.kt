@@ -335,6 +335,7 @@ internal class Renderer(private val context: Context) {
     fun preview(input: Preview, theme: Theme, look: Look, closeUp: Boolean = false): Bitmap {
         val result = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
         Backdrop.draw(result, input.art, theme, look)
+        if (!look.drawsInformation) return result
         if (closeUp) {
             val canvas = Canvas(result)
             canvas.scale(result.width.toFloat() / Backdrop.WIDTH, result.height.toFloat() / Backdrop.HEIGHT)
@@ -347,12 +348,12 @@ internal class Renderer(private val context: Context) {
     fun render(artwork: (String) -> ByteArray, film: Film, theme: Theme, output: File,
                size: Resolution = Resolution.UHD, look: Look = Look.DEFAULT) {
         val start = android.os.SystemClock.elapsedRealtime()
-        val logoBytes = film.logo?.let(artwork)
+        val logoBytes = if (look.drawsInformation) film.logo?.let(artwork) else null
         val art = decode(artwork(film.backdrop), if (size == Resolution.HD) 3_000_000 else 9_000_000)
         val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
         try {
             try { Backdrop.draw(result, art, theme, look) } finally { art.recycle() }
-            foreground(result, film, logoBytes, look)
+            if (look.drawsInformation) foreground(result, film, logoBytes, look)
             output.outputStream().use {
                 if (!result.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("Could not encode wallpaper.")
             }

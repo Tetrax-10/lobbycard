@@ -1,8 +1,9 @@
 """Look profile tests. Run from server/ with python -m unittest."""
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import access
 import app
@@ -12,6 +13,46 @@ import wallpaper_engine as engine
 
 
 class LookTests(unittest.TestCase):
+    def test_artwork_rendering_and_independent_switches(self):
+        source = engine.Image.new("RGB", (320, 180), (180, 180, 180))
+        data = BytesIO()
+        source.save(data, "PNG")
+        with TemporaryDirectory() as tmp, \
+             patch.multiple(engine, DATA_DIR=tmp, DIR_COLOR=tmp + "/color", DIR_DARK=tmp + "/dark",
+                            VARIANT_COLOR=True, VARIANT_DARK=True), \
+             patch.object(engine.requests, "get") as get, \
+             patch.object(engine, "get_logo", return_value=None) as logo:
+            get.return_value.status_code = 200
+            get.return_value.content = data.getvalue()
+
+            def render(**settings):
+                return engine.process_item(
+                    "offline", "Sample", True, "Drama", "2026", 8, 42, "", "Overview",
+                    "95 min", None, "G", "", {}, "", look=settings)
+
+            for settings in (dict(artworkOnly=True), dict(gradientEnabled=False, showInformation=False)):
+                files = render(**settings)
+                self.assertEqual(set(files), {"color", "dark"})
+                for path in files.values():
+                    with engine.Image.open(path) as image:
+                        self.assertEqual(image.size, (3840, 2160))
+                        self.assertEqual(image.getextrema(), ((180, 180),) * 3)
+            with engine.Image.open(render(showInformation=False, gradient=0)["dark"]) as image:
+                self.assertEqual(image.getpixel((0, 2159)), (0, 0, 0))
+                self.assertAlmostEqual(image.getpixel((2400, 600))[0], 117, delta=2)
+            logo.assert_not_called()
+            logo.return_value = "/logo.png"
+            wordmark = engine.Image.new("RGBA", (200, 80))
+            wordmark.paste("white", (10, 10, 190, 70))
+            png = BytesIO()
+            wordmark.save(png, "PNG")
+            logo_response = Mock(status_code=200, content=png.getvalue(), headers={"Content-Type": "image/png"})
+            get.side_effect = [get.return_value, logo_response, logo_response]
+            with engine.Image.open(render(gradientEnabled=False)["dark"]) as image:
+                self.assertEqual(image.getpixel((0, 2159)), (180, 180, 180))
+                self.assertGreater(image.getextrema()[0][1], 200)
+            logo.assert_called_once()
+
     def test_box_style_normalization_and_cache(self):
         original = {"ratingSize": 120}
         self.assertEqual(look.look_hash(original), look.look_hash(dict(original, boxStyle=look.DEFAULT_BOX_STYLE)))
@@ -29,6 +70,8 @@ class LookTests(unittest.TestCase):
         import hashlib, json
         def old_hash(custom):
             normalized = look.normalize_look(custom)
+            for key in ("artworkOnly", "showInformation", "gradientEnabled"):
+                del normalized[key]
             if normalized["boxStyle"] == look.DEFAULT_BOX_STYLE:
                 del normalized["boxStyle"]
             payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
@@ -312,6 +355,18 @@ class LookTests(unittest.TestCase):
         self.assertNotEqual(custom, look.DEFAULT_LOOK)
         self.assertNotEqual(look.look_hash(custom), "")
 
+    def test_artwork_switches_preserve_zero_gradient_and_change_cache_keys(self):
+        original = {"gradient": 0}
+        self.assertTrue(look.normalize_look(original)["gradientEnabled"])
+        hashes = {look.look_hash(original)}
+        for key in ("artworkOnly", "showInformation", "gradientEnabled"):
+            custom = {**original, key: not look.DEFAULT_LOOK[key]}
+            self.assertEqual(look.normalize_look(custom, strict=True)[key], custom[key])
+            hashes.add(look.look_hash(custom))
+            with self.assertRaises(ValueError):
+                look.normalize_look({key: 1}, strict=True)
+        self.assertEqual(len(hashes), 4)
+
     def test_normalize_clamps_and_strict_validation_rejects_bad_input(self):
         loose = look.normalize_look({
             "backdropScale": 0.1, "grain": -5, "gradient": 999,
@@ -354,9 +409,11 @@ class LookTests(unittest.TestCase):
                 client = app.app.test_client()
                 self.assertTrue(client.get("/api/status").get_json()["supportsLook"])
                 self.assertTrue(client.get("/api/status").get_json()["supportsBoxStyle"])
+                self.assertTrue(client.get("/api/status").get_json()["supportsArtworkControls"])
                 self.assertEqual(client.get("/api/look").get_json(), look.DEFAULT_LOOK)
                 update = {
                     "backdropScale": 0.7, "grain": 20, "gradient": 150,
+                    "artworkOnly": True, "showInformation": False, "gradientEnabled": False,
                     "ratingLabels": False, "ratingLabelSize": 115,
                     "boxStyle": {"finish": "LIQUID", "strength": 70, "radius": 40, "tint": "DARK"},
                     "ratings": {"movie": ["letterboxd", "imdb"], "tv": ["trakt", "imdb"]},
@@ -444,6 +501,15 @@ class LookTests(unittest.TestCase):
                     self.assertEqual(process.call_count, 4)
                     self.assertEqual(memory["3"]["availability_day"], "2027-01-21")
                     self.assertEqual(process.call_args.kwargs["availability_rows"][-1][1], "2 days left")
+                    memory["3"]["ratings"] = {"imdb": "8.0"}
+                    with patch.object(engine, "batch_ratings") as ratings:
+                        for day in (21, 22):
+                            engine.run_generation(titles=[(3, True)], theme="COLOR", look={"artworkOnly": True},
+                                                  local_day=date(2027, 1, day))
+                        ratings.return_value.assert_not_called()
+                    self.assertEqual(process.call_count, 5)
+                    self.assertEqual(memory["3"]["availability_day"], "")
+                    self.assertEqual(memory["3"]["ratings"], {"imdb": "8.0"})
 
 
 if __name__ == "__main__":

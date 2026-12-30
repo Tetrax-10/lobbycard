@@ -3,27 +3,30 @@ package tv.lobbycard
 /** Unseen release changes that can show a blue dot until the matching screen is opened. */
 internal object NewChanges {
     /** Bump only for new notes. Maintenance updates share the previous feature release's dots. */
-    const val NOTES_VERSION = "1.3.0"
+    const val NOTES_VERSION = "1.4.0"
 
-    /** Version that introduced the refined glass rating boxes in Appearance. */
-    const val APPEARANCE_VERSION = "1.3.0"
+    /** Version that introduced artwork controls in Appearance. */
+    const val APPEARANCE_VERSION = "1.4.0"
 
     const val PREFS_WHATS_NEW_SEEN = "whatsNewSeen"
     const val PREFS_APPEARANCE_SEEN = "appearanceSeen"
 
-    private val ARCHIVED_NOTES = setOf("1.2.1", "1.2.2")
+    private val ARCHIVED_NOTES = mapOf(
+        "1.2.1" to "1.2.1", "1.2.2" to "1.2.2",
+        "1.3.0" to "1.3.0", "1.3.1" to "1.3.0"
+    )
 
     fun baseVersion(versionName: String = BuildConfig.VERSION_NAME) = versionName.substringBefore("-")
 
     fun notesVersion(versionName: String = BuildConfig.VERSION_NAME): String =
-        baseVersion(versionName).takeIf { it in ARCHIVED_NOTES } ?: NOTES_VERSION
+        ARCHIVED_NOTES[baseVersion(versionName)] ?: NOTES_VERSION
 
     fun unseenWhatsNew(seen: String?, versionName: String = BuildConfig.VERSION_NAME) =
         seen != notesVersion(versionName)
 
     fun appearanceHasNew(versionName: String = BuildConfig.VERSION_NAME) =
-        notesVersion(versionName) == APPEARANCE_VERSION
+        notesVersion(versionName) in setOf("1.3.0", APPEARANCE_VERSION)
 
     fun unseenAppearance(seen: String?, versionName: String = BuildConfig.VERSION_NAME) =
-        appearanceHasNew(versionName) && seen != APPEARANCE_VERSION
+        appearanceHasNew(versionName) && seen != notesVersion(versionName)
 }

@@ -166,6 +166,9 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
             throw IOException("Update the server for custom looks, or reset Look to defaults.")
         }
         val availability = capabilities.optBoolean("supportsAvailability")
+        if ((!look.drawsGradient || !look.drawsInformation) && !capabilities.optBoolean("supportsArtworkControls")) {
+            throw IOException("Update the Lobbycard server for artwork and gradient controls.")
+        }
         if (look.boxStyle != BoxStyle() && !capabilities.optBoolean("supportsBoxStyle")) {
             throw IOException("Update the Lobbycard server for custom box styles.")
         }

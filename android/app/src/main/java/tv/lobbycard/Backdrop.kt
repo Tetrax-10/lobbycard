@@ -155,6 +155,16 @@ internal object Backdrop {
     }
 
     fun draw(target: Bitmap, source: Bitmap, theme: Theme, look: Look = Look.DEFAULT) {
+        if (!look.drawsGradient) {
+            // Fill the frame at original brightness without the wash, subject shift or edge mask.
+            val scale = max(target.width.toFloat() / source.width, target.height.toFloat() / source.height)
+            val matrix = Matrix().apply {
+                setScale(scale, scale)
+                postTranslate((target.width - source.width * scale) / 2, (target.height - source.height * scale) / 2)
+            }
+            Canvas(target).drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+            return
+        }
         if (theme == Theme.COLOR) wash(source, target, look.grain) else target.eraseColor(Color.BLACK)
         val canvas = Canvas(target)
         canvas.scale(target.width.toFloat() / WIDTH, target.height.toFloat() / HEIGHT)
