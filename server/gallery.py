@@ -9,7 +9,7 @@ from uuid import uuid4
 from html import escape
 from datetime import datetime, date
 import access
-from wallpaper_engine import run_generation, generation_sources, DIR_COLOR, DIR_DARK, MEMORY_FILE, load_memory as get_memory, save_memory
+from wallpaper_engine import artwork_path, run_generation, generation_sources, DIR_COLOR, DIR_DARK, MEMORY_FILE, load_memory as get_memory, save_memory
 
 # Prefer COLOR and fall back to DARK.
 THEMES = {"COLOR": DIR_COLOR, "DARK": DIR_DARK}
@@ -117,8 +117,8 @@ def exclude_wallpaper(key):
     if title and title not in excluded:
         excluded.append(title)
         save_excluded(excluded)
-    remove_images(item)
-    del memory[mkey]
+    for k in [k for k, v in memory.items() if k == mkey or (title and v.get("title") == title)]:
+        remove_images(memory.pop(k))
     save_memory(memory)
     return jsonify({"success": True, "excluded": title})
 
@@ -387,8 +387,7 @@ def _run_generation(family_only=False, source_id=None, titles=None, theme=None, 
     try:
         batch = int(os.getenv("BATCH_SIZE", 20))
         def published(item):
-            path = ("movie/" if item["is_movie"] else "tv/") + str(item["tmdb_id"])
-            job["ready"].append(path)
+            job["ready"].append(artwork_path(item))
             save_job(job)
 
         run_generation(batch_size=batch, family_only=family_only, source_id=source_id, titles=titles, theme=theme,
@@ -443,11 +442,20 @@ def tv_titles(body):
     if not isinstance(paths, list) or not 1 <= len(paths) <= 100:
         return []
     entries = {}
+    by_title = {}
     for path in paths:
-        if not isinstance(path, str) or not re.fullmatch(r"(movie|tv)/[1-9][0-9]{0,9}", path):
+        if not isinstance(path, str):
             return []
-        kind, number = path.split("/")
-        entries[int(number), kind == "movie"] = None
+        match = re.fullmatch(r"(movie|tv)/([1-9][0-9]{0,9})(/[A-Za-z0-9_-]{1,100}\.(?:jpg|png|webp))?", path)
+        if not match:
+            return []
+        kind, number, art = match.groups()
+        title = (int(number), kind == "movie")
+        files = by_title.setdefault(title, set())
+        files.add(art)
+        if len(files) > 5 or (None in files and len(files) > 1):
+            return []
+        entries[(*title, art) if art else title] = None
     return list(entries)
 
 
@@ -548,6 +556,7 @@ def api_status():
         "supportsAvailability": True,
         "supportsServiceBox": True,
         "supportsArtworkControls": True,
+        "supportsMultipleBackdrops": True,
         "supportsBoxStyle": True,
         "supportsRatingFallback": True,
         "wallpapers": len({name for name, _ in files}),

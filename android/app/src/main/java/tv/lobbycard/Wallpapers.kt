@@ -19,6 +19,7 @@ internal enum class Mode { SERVER, STANDALONE }
 
 internal data class CachedCard(val file: String, val title: String, val id: String?, val action: String?,
                                val cert: String = "", val availabilityDay: String = "") {
+    val titlePath get() = id?.split('/', limit = 3)?.take(2)?.joinToString("/")
     fun stale(today: String) = availabilityDay.isNotEmpty() && availabilityDay != today
 }
 
@@ -35,7 +36,7 @@ internal fun rotationCards(data: Map<String, *>, familyOnly: Boolean, excluded: 
     cachedCards(data).filter { it.title !in excluded && (!familyOnly || isFamilyRated(it.cert)) }
 
 internal fun batchOrder(pool: List<TitleId>, cached: List<CachedCard>, limit: Int): List<TitleId> {
-    val old = cached.mapTo(hashSetOf()) { it.id }
+    val old = cached.mapTo(hashSetOf()) { it.titlePath }
     val (fresh, known) = pool.distinctBy { it.path }.partition { it.path !in old }
     // Introduce a new title per refresh, filling any remaining vacancies.
     return fresh.take(1) + known.take(limit - 1) + fresh.drop(1) + known.drop(limit - 1)
@@ -74,12 +75,16 @@ object Wallpapers {
     fun prefs(c: Context) = c.getSharedPreferences("server", Context.MODE_PRIVATE)
     fun folder(c: Context) = File(c.filesDir, "wallpapers")
 
-    fun rotation(c: Context): List<Wallpaper> {
+    internal fun playableCards(c: Context): List<CachedCard> {
         val p = prefs(c)
         val excluded = p.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
-        return rotationCards(p.all, p.getBoolean("familyOnly", false), excluded).mapNotNull { card ->
+        return rotationCards(p.all, p.getBoolean("familyOnly", false), excluded)
+            .filter { File(folder(c), it.file).isFile }
+    }
+
+    fun rotation(c: Context): List<Wallpaper> {
+        return playableCards(c).map { card ->
             val name = card.file
-            if (!File(folder(c), name).isFile) return@mapNotNull null
             Wallpaper("content://${c.packageName}.wallpapers/$name",
                 title = card.title, source = "Lobbycard", actionUri = jellyfinAction(c, card.action))
         }
@@ -156,6 +161,7 @@ object Wallpapers {
         val temp = File(dir, "incoming")
         val saved = prefs(c)
         val before = saved.all
+        val artwork = ArtworkSelection.saved(before["artworkSelection"] as? String)
         val familyOnly = saved.getBoolean("familyOnly", false)
         val excluded = saved.getStringSet("excludedTitles", emptySet())?.toSet() ?: emptySet()
         val sourceDetail = if (source == Source.LETTERBOXD_LIST)
@@ -209,17 +215,23 @@ object Wallpapers {
                 val previousTitles = if (automatic && previous != null) {
                     val rows = org.json.JSONObject(previous)
                     rows.keys().asSequence().map { path ->
-                        TitleId(path.startsWith("movie/"), path.substringAfter('/').toInt(),
-                            rows.optString(path).ifEmpty { null })
+                        TitleId.fromArtworkKey(path, rows.optString(path).ifEmpty { null })
                     }.toList()
                 } else null
                 if (previousTitles == null || updateDates) {
-                    val pool = previousTitles ?: loadTitles(limit).second.distinctBy { it.path }.take(limit)
+                    val pool = previousTitles ?: run {
+                        if (artwork != ArtworkSelection.PRIMARY) server.requireMultipleBackdrops()
+                        val (catalog, titles) = loadTitles(limit)
+                        val picks = artworkSelections(titles, artwork, limit, old, { stop }, catalog::backdrops)
+                            .take(limit).toList()
+                        interleaveArtwork(picks) { it.path }
+                    }
                     if (stop) throw SourceError("Cancelled. Previous wallpapers kept.")
+                    if (pool.isEmpty()) throw SourceError("No artwork available. Try another source.")
                     val label = if (source == Source.LETTERBOXD_LIST)
                         "Letterboxd ${LetterboxdLists.active(c)?.title ?: source.label}" else source.display
                     val job = server.generate(pool, "$label · ${media.labelFor(source.provider)}")
-                    val paths = org.json.JSONObject().apply { pool.forEach { put(it.path, it.action.orEmpty()) } }
+                    val paths = org.json.JSONObject().apply { pool.forEach { put(it.artworkKey, it.action.orEmpty()) } }
                     val now = System.currentTimeMillis()
                     saved.edit().putString("mode", mode.name).putString("address", address)
                         .putString("theme", theme.name).putString("resolution", size.name)
@@ -236,7 +248,7 @@ object Wallpapers {
                 }
                 val titles = previousTitles
                 selection = org.json.JSONObject().apply {
-                    titles.forEach { put(it.path, it.action.orEmpty()) }
+                    titles.forEach { put(it.artworkKey, it.action.orEmpty()) }
                 }.toString()
                 val reusable = if (automatic && (ready == null || before["dateJob"] == true ||
                     before["publishedJob"] == before["serverJob"]) &&
@@ -244,16 +256,16 @@ object Wallpapers {
                     sameRender &&
                     before["theme"] == theme.name && before["resolution"] == size.name)
                     old.associateBy { it.id } else emptyMap()
-                val requested = titles.filter { ready == null || it.path in ready }
+                val requested = titles.filter { ready == null || it.artworkKey in ready }
                 for ((id, card) in server.batch(requested)) {
                     if (stop) break
                     if (card.title in excluded || (familyOnly && !isFamilyRated(card.certification))) continue
-                    val cached = reusable[id.path]?.takeIf { it.availabilityDay == card.availabilityDay }
+                    val cached = reusable[id.artworkKey]?.takeIf { it.availabilityDay == card.availabilityDay }
                     if (cached != null) cards.add(cached) else {
                         if (dir.usableSpace < 100L * 1024 * 1024) throw SourceError("Free up space on this TV.")
                         server.download(temp, card)
                         if (size == Resolution.HD) downsampleServerImage(temp)
-                        stage(card.title, id.path, card.action, card.certification, card.availabilityDay)
+                        stage(card.title, id.artworkKey, card.action, card.certification, card.availabilityDay)
                     }
                     progress(cards.size)
                 }
@@ -261,7 +273,7 @@ object Wallpapers {
                 val (catalog, pool) = if (updateDates) {
                     Catalog(Vault.load(c)) to old.map { card ->
                         val path = requireNotNull(card.id)
-                        TitleId(path.startsWith("movie/"), path.substringAfter('/').toInt(), card.action)
+                        TitleId.fromArtworkKey(path, card.action)
                     }
                 } else loadTitles(if (familyOnly) maxOf(limit * 3, 40) else limit)
                 val reusable = if (automatic && before["mode"] == mode.name && before["source"] == source.name &&
@@ -271,15 +283,27 @@ object Wallpapers {
                     before["theme"] == theme.name && before["resolution"] == size.name) old else emptyList()
                 val renderer = Renderer(c)
                 var failures = 0
-                val ordered = if (updateDates) pool else batchOrder(pool, if (automatic) reusable else old.take(1), limit)
+                var lastPath: String? = null
+                var lastFilm: Film? = null
+                fun loadFilm(id: TitleId): Film {
+                    if (lastPath == id.path) return requireNotNull(lastFilm)
+                    val film = catalog.details(id, look, !updateDates && artwork != ArtworkSelection.PRIMARY)
+                    lastPath = id.path
+                    lastFilm = film
+                    return film
+                }
+                val ordered = if (updateDates) pool.asSequence() else artworkSelections(
+                    batchOrder(pool, if (automatic) reusable else old.take(1), limit),
+                    artwork, limit, old, { stop }) { loadFilm(it).backdrops }
                 for (id in ordered) {
                     if (stop || cards.size == limit) break
-                    val cached = reusable.find { it.id == id.path && it.action == id.action && !it.stale(today) }
+                    val cached = reusable.find { it.id == id.artworkKey && it.action == id.action && !it.stale(today) }
                     if (cached != null) cards.add(cached)
                     else {
                         if (dir.usableSpace < 100L * 1024 * 1024) throw SourceError("Free up space on this TV.")
                         try {
-                            val film = catalog.details(id, look)
+                            val base = loadFilm(id)
+                            val film = if (id.backdrop.isEmpty()) base else base.copy(backdrop = id.backdrop)
                             if (film.backdrop.isBlank()) continue
                             if (film.title in excluded ||
                                 (familyOnly && !isFamilyRated(film.certification))) {
@@ -288,7 +312,7 @@ object Wallpapers {
                             }
                             renderer.render(catalog::artwork, film, theme, temp, size, look)
                             val dated = film.badges.any { ratingKey(it.icon) == null }
-                            stage(film.title, id.path, id.action, film.certification, if (dated) today else "")
+                            stage(film.title, id.artworkKey, id.action, film.certification, if (dated) today else "")
                             failures = 0
                         } catch (e: IOException) {
                             Log.w("Lobbycard", "Skipping artwork: ${e.javaClass.simpleName}")
@@ -297,6 +321,7 @@ object Wallpapers {
                         }
                     }
                     progress(cards.size)
+                    if (cards.size == limit) break
                 }
                 if (automatic && (cards.isEmpty() || (updateDates && cards.size != old.size)))
                     throw SourceError("Keeping cached wallpapers.")
@@ -324,7 +349,8 @@ object Wallpapers {
                 .putLong("attempt", now)
             if (!automatic) edit.putLong("generatedAt", now)
             before.keys.filter { it.startsWith("previous_") || it.startsWith("card") }.forEach(edit::remove)
-            cards.forEachIndexed { n, card ->
+            val rotation = if (updateDates) cards else interleaveArtwork(cards) { it.titlePath ?: it.title }
+            rotation.forEachIndexed { n, card ->
                 val prefix = when (n) { 0 -> ""; 1 -> "previous_"; else -> "card${n}_" }
                 edit.putString(prefix + "file", card.file).putString(prefix + "title", card.title)
                     .putString(prefix + "sourceId", card.id).putString(prefix + "action", card.action)

@@ -13,8 +13,33 @@ import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-internal data class TitleId(val movie: Boolean, val id: Int, val action: String? = null) {
+internal data class TitleId(val movie: Boolean, val id: Int, val action: String? = null,
+                            val backdrop: String = "") {
     val path get() = "${if (movie) "movie" else "tv"}/$id"
+    val artworkKey get() = path + backdrop
+
+    companion object {
+        fun fromArtworkKey(key: String, action: String? = null): TitleId {
+            val parts = key.split('/', limit = 3)
+            require(parts.size >= 2 && parts[0] in listOf("movie", "tv"))
+            val art = parts.getOrNull(2)?.let { "/$it" }.orEmpty()
+            require(art.isEmpty() || BACKDROP_PATH.matches(art))
+            return TitleId(parts[0] == "movie", parts[1].toInt(), action, art)
+        }
+    }
+}
+
+private val BACKDROP_PATH = Regex("/[A-Za-z0-9_-]{1,100}\\.(jpg|png|webp)")
+
+/** Prefer language-neutral HD stills, then resolution and TMDB's original order. */
+internal fun backdropPaths(data: JSONObject): List<String> {
+    val images = data.optJSONObject("images")?.optJSONArray("backdrops").objects()
+        .filter { BACKDROP_PATH.matches(it.text("file_path")) && it.optInt("width") > it.optInt("height") }
+        .sortedWith(compareByDescending<JSONObject> { it.optInt("width") >= 1920 }
+            .thenByDescending { it.text("iso_639_1").isBlank() }
+            .thenByDescending { it.optInt("width") })
+    return (images.map { it.text("file_path") } + data.text("backdrop_path"))
+        .filter { BACKDROP_PATH.matches(it) }.distinct()
 }
 
 internal data class Badge(val icon: String, val label: String, val value: String, val logo: String = icon)
@@ -48,6 +73,7 @@ internal data class Film(
     val overview: String, val certification: String, val genres: String,
     val badges: List<Badge>,
     val providerLogos: Map<String, ByteArray> = emptyMap(),
+    val backdrops: List<String> = emptyList(),
 )
 
 internal fun JSONArray?.objects() = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
@@ -829,11 +855,15 @@ internal class Catalog(private var keys: Credentials) {
         }
     }
 
-    fun details(id: TitleId, look: Look = Look.DEFAULT): Film {
+    fun backdrops(id: TitleId) = backdropPaths(tmdb(id.path, "images"))
+
+    fun details(id: TitleId, look: Look = Look.DEFAULT, includeBackdrops: Boolean = false): Film {
         if (!look.drawsInformation) {
             // Keep certification for family filtering; skip credits, logos, offers and MDBList.
-            val obj = tmdb(id.path, if (id.movie) "release_dates" else "content_ratings")
-            return filmDetails(id.movie, obj, null, look = look)
+            val fields = if (id.movie) "release_dates" else "content_ratings"
+            val obj = tmdb(id.path, if (includeBackdrops) "$fields,images" else fields)
+            return filmDetails(id.movie, obj, null, look = look).copy(
+                backdrops = if (includeBackdrops) backdropPaths(obj) else emptyList())
         }
         val fields = if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings"
         val obj = tmdb(id.path, if (look.availability.providers) "$fields,watch/providers" else fields)
@@ -861,7 +891,7 @@ internal class Catalog(private var keys: Credentials) {
                 }
             }.getOrNull()?.let { logos[path] = it }
         }
-        return if (logos.isEmpty()) film else film.copy(providerLogos = logos)
+        return film.copy(providerLogos = logos, backdrops = if (includeBackdrops) backdropPaths(obj) else emptyList())
     }
 
     fun artwork(path: String): ByteArray {

@@ -23,7 +23,7 @@ internal fun renderBody(titles: List<TitleId>, familyOnly: Boolean, theme: Theme
                         look: Look = Look.DEFAULT): String {
     require(titles.size in 1..100)
     val paths = JSONArray()
-    titles.forEach { paths.put(it.path) }
+    titles.forEach { paths.put(it.artworkKey) }
     val body = JSONObject().put("family", familyOnly).put("theme", theme.name).put("titles", paths)
     if (look != Look.DEFAULT) body.put("look", look.toJson())
     return body.toString()
@@ -149,8 +149,8 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
         val rows = JSONObject(json).optJSONArray("cards")
             ?: throw IOException("Update the Lobbycard server to preview full batches.")
         val byPath = (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.getString("path") }
-        return titles.distinctBy { it.path }.mapNotNull { title ->
-            val row = byPath[title.path] ?: return@mapNotNull null
+        return titles.distinctBy { it.artworkKey }.mapNotNull { title ->
+            val row = byPath[title.artworkKey] ?: return@mapNotNull null
             title to parse(row.toString()).copy(action = title.action)
         }
     }
@@ -159,9 +159,17 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
         file.writeBytes(read(card.image, 16L * 1024 * 1024))
     }
 
+    private val capabilities by lazy { status() }
+
+    internal fun requireMultipleBackdrops() {
+        if (!capabilities.optBoolean("supportsMultipleBackdrops")) {
+            throw IOException("Update the server for multiple backdrops, or set Backdrops per title to 1.")
+        }
+    }
+
     internal fun generate(titles: List<TitleId>, label: String): String {
         // Older servers accept unknown JSON fields and would silently render the original layout.
-        val capabilities = status()
+        if (titles.any { it.backdrop.isNotEmpty() }) requireMultipleBackdrops()
         if (look != Look.DEFAULT && !capabilities.optBoolean("supportsLook")) {
             throw IOException("Update the server for custom looks, or reset Look to defaults.")
         }

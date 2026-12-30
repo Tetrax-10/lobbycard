@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.4.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.5.0** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.4.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.5.0` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.4.0
+    image: ghcr.io/prsmstudio/lobbycard:1.5.0
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -116,7 +116,12 @@ Version 1.2.2 added `supportsBoxStyle` to `/api/status`. Update to 1.3.0
 for the improved Liquid glass finish and consistent tint across each row.
 The default frosted look remains compatible with the 1.2.1 image.
 
-Version 1.4.0 advertises `supportsArtworkControls` in `/api/status`.
+Version 1.5.0 adds `supportsMultipleBackdrops` to `/api/status`. The TV can
+request up to five distinct TMDB backdrops per title or one random image.
+Each image counts toward the batch limit. Older servers support the default
+**Rotation → Backdrops per title → 1**.
+
+Version 1.4.0 added `supportsArtworkControls` to `/api/status`.
 The optional Look fields `artworkOnly` (default `false`), `showInformation`
 and `gradientEnabled` (both default `true`) control artwork presentation.
 Artwork only overrides the other two switches without changing their saved
@@ -131,7 +136,7 @@ built-in authentication and HTTPS proxy described under
 
 ## Secure remote access (VPS)
 
-Lobbycard 1.4.0 can be exposed through a domain name with HTTPS, admin sign-in
+Lobbycard 1.5.0 can be exposed through a domain name with HTTPS, admin sign-in
 and revocable TV pairing. Leave `LOBBYCARD_AUTH_ENABLED=false` to keep the
 existing unauthenticated LAN behavior.
 
@@ -295,12 +300,17 @@ session.
 
 The Android app uses its own accounts and list selection. `POST /api/render`
 accepts `{"titles":["movie/42","tv/42"],"family":false,"theme":"COLOR","label":"TMDB Popular"}`
-(1–100 IDs) and returns `202` with a job `id`, or `409` if busy. Choose `COLOR`
+(1–100 selections) and returns `202` with a job `id`, or `409` if busy. Choose `COLOR`
 or `DARK`; omitting the theme keeps both variants for older clients. Rendering
 continues independently if the TV disconnects. `GET /api/status` reports the
 wallpaper count, total bytes, current job label, state, ready paths, and
 `ready/total` progress. `POST /api/cancel?id=<job-id>` asks the running job to
 stop after the current title.
+
+For a specific backdrop, append the TMDB image filename to the title ID, e.g.
+`movie/42/first.jpg`. The server verifies that the artwork belongs to that title.
+Use either the bare ID or up to five named images for each title in a job.
+The full selection path identifies each image in progress and status results.
 
 As titles finish, the TV can send the same selection body to
 `POST /api/wallpaper/status?theme=COLOR&batch=1` to receive matching `cards`;

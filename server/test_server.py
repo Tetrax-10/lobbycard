@@ -113,6 +113,56 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint, json={"titles": ["tv/42"]}).status_code, 404)
         self.assertEqual(self.client.post(endpoint, json={"titles": ["movie/42"]}).get_json()["path"], "movie/42")
 
+    def test_artwork_selection_validates_paths_and_limits(self):
+        self.assertTrue(self.client.get("/api/status").get_json()["supportsMultipleBackdrops"])
+        self.assertEqual(gallery.tv_titles({"titles": ["tv/7/still.jpg", "tv/7/still.jpg"]}),
+                         [(7, False, "/still.jpg")])
+        for paths in (["movie/2/../bad.jpg"], ["movie/2/https://other.example/a.jpg"],
+                      ["movie/2/file.jpg?x"], ["movie/2", "movie/2/file.jpg"],
+                      [f"movie/2/{i}.jpg" for i in range(6)]):
+            self.assertEqual(self.client.post("/api/render", json={"titles": paths}).status_code, 400)
+
+    def test_multiple_backdrops_render_import_replay_and_exclude(self):
+        paths = ["movie/42/first.jpg", "movie/42/second.jpg"]
+        body = dict(titles=paths, theme="COLOR", look={"artworkOnly": True})
+        endpoint = "/api/wallpaper/status?batch=1&theme=COLOR"
+        data = dict(title="Sample", backdrop_path="/first.jpg", release_date="2020-01-01",
+                    images={"backdrops": [{"file_path": "/second.jpg"}]})
+        def render(**kwargs):
+            path = Path(engine.DIR_COLOR, kwargs["output_name"])
+            path.write_text(kwargs["image_url"])
+            return {"color": str(path)}
+
+        with patch.object(gallery.threading, "Thread") as thread, \
+             patch.object(engine, "fetch_json", return_value=data) as fetch, \
+             patch.object(engine, "get_director", return_value=""), \
+             patch.object(engine, "get_imdb_id", return_value="tt42"), \
+             patch.object(engine, "get_movie_certification", return_value="PG"), \
+             patch.object(engine, "process_item", side_effect=render) as process:
+            self.assertEqual(self.client.post("/api/render", json=body).status_code, 202)
+            gallery._run_generation(*thread.call_args.kwargs["args"])
+            job = self.client.get("/api/status").get_json()["job"]
+            self.assertEqual((job["state"], job["ready"], job["total"]), ("complete", paths, 2))
+            fetch.assert_called_once()
+            self.assertIn("images", fetch.call_args.args[1]["append_to_response"])
+            cards = self.client.post(endpoint, json=body).get_json()["cards"]
+            self.assertCountEqual([c["path"] for c in cards], paths)
+            self.assertEqual(len({c["imageUrl"] for c in cards}), 2)
+            self.assertEqual(len(list(Path(engine.DIR_COLOR).glob("*.jpg"))), 2)
+            for card in cards:
+                response = self.client.post(endpoint, json={"titles": [card["path"]]})
+                self.assertEqual(response.get_json()["cards"], [card])
+            self.assertEqual(self.client.post("/api/generate").status_code, 202)
+            gallery._run_generation(*thread.call_args.kwargs["args"])
+            self.assertEqual(process.call_count, 2)
+            engine.run_generation(titles=[(42, True, "/unlisted.jpg")], theme="COLOR", look=body["look"])
+            self.assertEqual(process.call_count, 2)
+            self.assertEqual(len(engine.load_memory()), 2)
+            key = next(iter(engine.load_memory()))
+            self.assertEqual(self.client.post(f"/api/exclude/{key}").status_code, 200)
+            self.assertEqual(engine.load_memory(), {})
+            self.assertFalse(list(Path(engine.DIR_COLOR).glob("*.jpg")))
+
     def test_batch_returns_both_selected_titles_only_in_requested_theme(self):
         memory = {}
         for n in (1, 2, 3):

@@ -328,7 +328,7 @@ internal class Renderer(private val context: Context) {
 
     fun preparePreview(catalog: Catalog, id: TitleId): Preview {
         val film = catalog.details(id)
-        val art = decode(catalog.artwork(film.backdrop), 1_500_000)
+        val art = decode(catalog.artwork(id.backdrop.ifEmpty { film.backdrop }), 1_500_000)
         return Preview(film, art, film.logo?.let { runCatching { catalog.artwork(it) }.getOrNull() })
     }
 
