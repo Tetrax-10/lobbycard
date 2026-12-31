@@ -32,13 +32,19 @@ internal data class TitleId(val movie: Boolean, val id: Int, val action: String?
 private val BACKDROP_PATH = Regex("/[A-Za-z0-9_-]{1,100}\\.(jpg|png|webp)")
 
 /** Prefer language-neutral HD stills, then resolution and TMDB's original order. */
-internal fun backdropPaths(data: JSONObject): List<String> {
+internal fun backdropPaths(data: JSONObject, artworkOnly: Boolean = false): List<String> {
     val images = data.optJSONObject("images")?.optJSONArray("backdrops").objects()
         .filter { BACKDROP_PATH.matches(it.text("file_path")) && it.optInt("width") > it.optInt("height") }
+    if (artworkOnly) {
+        val neutral = images.filter { it.isNull("iso_639_1") }.sortedByDescending { it.optInt("width") }
+            .map { it.text("file_path") }.distinct()
+        return neutral.ifEmpty { listOf(data.text("backdrop_path")).filter { BACKDROP_PATH.matches(it) } }
+    }
+    val ordered = images
         .sortedWith(compareByDescending<JSONObject> { it.optInt("width") >= 1920 }
             .thenByDescending { it.text("iso_639_1").isBlank() }
             .thenByDescending { it.optInt("width") })
-    return (images.map { it.text("file_path") } + data.text("backdrop_path"))
+    return (ordered.map { it.text("file_path") } + data.text("backdrop_path"))
         .filter { BACKDROP_PATH.matches(it) }.distinct()
 }
 
@@ -912,7 +918,7 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
         }
     }
 
-    fun backdrops(id: TitleId) = backdropPaths(tmdb(id.path, "images"))
+    fun backdrops(id: TitleId, artworkOnly: Boolean = false) = backdropPaths(tmdb(id.path, "images"), artworkOnly)
 
     fun focusedTitle(title: FocusedTitle, excluded: Set<String>): TitleId? =
         title.resolve(tmdb("search/multi", query = mapOf("query" to title.name, "include_adult" to "false")), excluded)
@@ -921,9 +927,11 @@ internal class Catalog(private var keys: Credentials, private val focusCalls: Fo
         if (!look.drawsInformation) {
             // Keep certification for family filtering; skip credits, logos, offers and MDBList.
             val fields = if (id.movie) "release_dates" else "content_ratings"
-            val obj = tmdb(id.path, if (includeBackdrops) "$fields,images" else fields)
-            return filmDetails(id.movie, obj, null, look = look).copy(
-                backdrops = if (includeBackdrops) backdropPaths(obj) else emptyList())
+            val obj = tmdb(id.path, if (includeBackdrops || look.artworkOnly) "$fields,images" else fields)
+            val film = filmDetails(id.movie, obj, null, look = look)
+            val backdrops = if (includeBackdrops || look.artworkOnly) backdropPaths(obj, look.artworkOnly) else emptyList()
+            return film.copy(backdrop = if (look.artworkOnly) backdrops.firstOrNull().orEmpty() else film.backdrop,
+                backdrops = if (includeBackdrops) backdrops else emptyList())
         }
         val fields = if (id.movie) "images,credits,release_dates" else "images,external_ids,content_ratings"
         val obj = tmdb(id.path, if (look.availability.providers) "$fields,watch/providers" else fields)

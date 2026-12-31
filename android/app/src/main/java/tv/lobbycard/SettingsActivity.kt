@@ -2088,13 +2088,17 @@ class SettingsActivity : Activity() {
                 feature(R.drawable.sparkles, "Manage lists from your phone",
                     "Scan the QR code in a list menu to save lists on the TV. Letterboxd now uses the same layout.")
             }
-            else -> {
+            "1.7.0" -> {
                 feature(R.drawable.server, "On-demand server playback",
                     "Open Mode → Storage, choose On demand, then generate on the server. Download all is still the default.")
                 feature(R.drawable.wallpaper, "Same 4K artwork, less TV storage",
                     "Lobbycard prepares up to four images first. Projectivy and the screensaver fetch the rest as they play.")
                 feature(R.drawable.screensaver, "Keep playing offline",
                     "The TV keeps up to eight recent wallpapers to rotate if the server is unavailable.")
+            }
+            else -> {
+                feature(R.drawable.wallpaper, "Textless backdrops in Artwork only",
+                    "When a title has textless artwork, Lobbycard uses it without filling extra slots with images that contain text. Generate again to update your wallpapers.")
             }
         }
         val done = button("Done").apply { setOnClickListener { dialog.dismiss() } }

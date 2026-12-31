@@ -1349,6 +1349,13 @@ def get_tmdb_details(tmdb_id, is_movie, options=None, *, include_images=False):
     if include_images:
         params["include_image_language"] = "en,null"
     data = fetch_json(f"{TMDB_BASE_URL}/{media_type}/{tmdb_id}?language={LANGUAGE}", params or None)
+    backdrops = (data.get("images") or {}).get("backdrops") or []
+    textless = sorted(
+        (image for image in backdrops if image.get("iso_639_1") is None
+         and (image.get("width") or 0) > (image.get("height") or 0)
+         and re.fullmatch(r"/[A-Za-z0-9_-]{1,100}\.(jpg|png|webp)", image.get("file_path") or "")),
+        key=lambda image: image["width"], reverse=True,
+    )
     release_str = data.get("release_date") or data.get("first_air_date") or ""
     return {
         "title": data.get("title") or data.get("name", ""),
@@ -1364,7 +1371,8 @@ def get_tmdb_details(tmdb_id, is_movie, options=None, *, include_images=False):
         "runtime": data.get("runtime"),
         "seasons": data.get("number_of_seasons"),
         "backdrop_path": data.get("backdrop_path"),
-        "backdrops": {image.get("file_path") for image in (data.get("images") or {}).get("backdrops", [])},
+        "backdrops": {image.get("file_path") for image in backdrops},
+        "textless_backdrops": [image["file_path"] for image in textless],
         "director": get_director(tmdb_id, is_movie),
     }
 
@@ -1893,6 +1901,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
     if focus and (not titles or len(titles) != 1 or theme not in ("COLOR", "DARK")):
         raise ValueError("Focus requires one title and a theme")
     active_look = looks.normalized(look) if look is not None else looks.load_look()
+    artwork_only = active_look["artworkOnly"]
     show_info = looks.draws_information(active_look)
     # Server feeds use scores and offers for selection. Explicit TV lists don't need them.
     needs_scores = show_info or titles is None
@@ -2006,7 +2015,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             info = metadata.get(base)
             if info is None:
                 details = get_tmdb_details(tmdb_id, is_movie, options if needs_scores else None,
-                                           **({"include_images": True} if backdrop else {}))
+                                           **({"include_images": True} if backdrop or artwork_only else {}))
                 info = {"details": details}
                 if backdrop:
                     metadata[base] = info
@@ -2022,6 +2031,11 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 print(f"[Skip] Backdrop no longer listed for {media_type}/{tmdb_id}")
                 continue
             image_path = backdrop or details["backdrop_path"]
+            textless = details.get("textless_backdrops") if artwork_only else None
+            if textless:
+                if backdrop and backdrop not in textless:
+                    continue
+                image_path = backdrop or textless[0]
             if not image_path:
                 if not focus:
                     print(f"[Skip] No backdrop: {title}")
@@ -2061,6 +2075,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 values = {}
             badges_hash = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16] if rows else ""
             r_hash = "badges7|" + badges_hash + "|" + ratings_hash(values) + ("|" + style_hash if style_hash else "")
+            if artwork_only:
+                r_hash += "|" + image_path
             cached            = memory.get(cache_key, {})
             hashes = dict(cached.get("theme_hashes", {}))
             if "theme_hashes" not in cached:

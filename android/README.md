@@ -1,6 +1,6 @@
 # Lobbycard for Android TV
 
-**Lobbycard 1.7.0** supports Standalone and Server modes on Android TV 8.0 and
+**Lobbycard 1.7.1** supports Standalone and Server modes on Android TV 8.0 and
 Fire OS 6 (Android 7.1) or later. The `api` module and build foundation come from
 Sofadrop v1.2.4; see [NOTICE](NOTICE) and [LICENSE](LICENSE). The Lobbycard
 application has its own package, plugin UUID and settings screen.
@@ -16,19 +16,19 @@ and upgrades older official Test builds. Install beta updates manually from
 
 ### Install the release APK
 
-Download the signed universal [lobbycard-1.7.0.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.7.0/lobbycard-1.7.0.apk)
+Download the signed universal [lobbycard-1.7.1.apk](https://github.com/prsmstudio/lobbycard/releases/download/v1.7.1/lobbycard-1.7.1.apk)
 on your TV and open it. If prompted, allow your downloader or file manager
 to install unknown apps. For an ADB install, enable network debugging on
 the TV and run:
 
 ```sh
 adb connect <tv-ip>:5555
-adb install -r lobbycard-1.7.0.apk
+adb install -r lobbycard-1.7.1.apk
 ```
 
 ### Update on the TV
 
-If you use 0.9.x or 1.0.0, install 1.7.0 manually over the signed app once to keep your settings.
+If you use 0.9.x or 1.0.0, install 1.7.1 manually over the signed app once to keep your settings.
 For subsequent releases, open **About → Check for updates** or select the
 update banner. Choose **Download & install**, then **Install update**.
 If Android opens **Install unknown apps**, allow Lobbycard, return and select
@@ -385,6 +385,14 @@ matched IDs and rendering settings to your server. It reuses eligible saved
 artwork and caches prepared images plus up to 20 other recent wallpapers
 separately from your batch and screensaver. Turning off Follow focused title
 clears this separate cache.
+
+## Textless backdrops
+
+With **Artwork only** on, Lobbycard uses a title’s textless TMDB backdrops
+when available. A title may contribute fewer images than **Backdrops per title**.
+If TMDB has no textless option, Lobbycard uses the default backdrop once.
+Generate again to update existing wallpapers. Update the server to 1.7.1 for
+the same selection in server-generated batches and focused Projectivy artwork.
 
 ## On-demand server playback
 

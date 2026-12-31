@@ -37,6 +37,20 @@ class ArtworkSelectionTest {
         assertTrue(ordered.zipWithNext().all { (a, b) -> a.path != b.path })
     }
 
+    @Test fun artworkOnlyUsesTextlessEvenBelowHdAndLeavesExtraSlotsForOtherTitles() {
+        val data = JSONObject("""{"backdrop_path":"/main.jpg","images":{"backdrops":[
+            {"width":3840,"height":2160,"file_path":"/english.jpg","iso_639_1":"en"},
+            {"width":1280,"height":720,"file_path":"/clean.jpg","iso_639_1":null}]}}""")
+        val fallback = JSONObject("""{"backdrop_path":"/series.jpg","images":{"backdrops":[
+            {"width":1920,"height":1080,"file_path":"/alt.jpg","iso_639_1":"en"}]}}""")
+        for (selection in ArtworkSelection.entries) {
+            val chosen = artworkSelections(listOf(film, series), selection, 5, emptyList(), { false },
+                selectPrimary = true) { backdropPaths(if (it.movie) data else fallback, artworkOnly = true) }
+            assertEquals(listOf("/clean.jpg", "/series.jpg"), chosen.map { it.backdrop }.toList())
+        }
+        assertEquals("/english.jpg", backdropPaths(data).first())
+    }
+
     @Test fun limitedArtworkRollsOverAndRandomAvoidsPreviousImage() {
         val ids = listOf(film, series, TitleId(false, 2))
         val result = artworkSelections(ids, ArtworkSelection.THREE, 4, emptyList(), { false }) {
