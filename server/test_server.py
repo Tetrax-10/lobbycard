@@ -130,7 +130,11 @@ class ServerTests(unittest.TestCase):
         gallery.save_job({"id": "original", "state": "complete", "titles": [[7, False]]})
         engine.save_memory({"existing": {"title": "Keep"}})
         original = gallery.last_job()
-        data = dict(title="Sample", backdrop_path="/first.jpg", release_date="2020-01-01")
+        data = dict(title="Sample", backdrop_path="/first.jpg", release_date="2020-01-01",
+                    images={"backdrops": [
+                        dict(file_path="/first.jpg", iso_639_1="en", width=3840, height=2160),
+                        dict(file_path="/clean.jpg", iso_639_1=None, width=1280, height=720),
+                    ]})
         backdrop = BytesIO()
         Image.new("RGB", (320, 180), "blue").save(backdrop, "JPEG")
         with patch.object(engine, "fetch_json", return_value=data), \
@@ -152,6 +156,7 @@ class ServerTests(unittest.TestCase):
             gallery.save_excluded(["Sample"])
             self.assertEqual(self.client.post(url, json={**body, "family": False}).status_code, 404)
             download.assert_called_once()
+            self.assertTrue(download.call_args.args[0].endswith("/clean.jpg"))
             save.assert_not_called()
         self.assertEqual(gallery.last_job(), original)
         self.assertEqual(engine.load_memory(), {"existing": {"title": "Keep"}})

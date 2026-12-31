@@ -1,6 +1,6 @@
 # Lobbycard server
 
-Lobbycard server **1.7.0** renders and serves 4K `COLOR` and `DARK` wallpapers
+Lobbycard server **1.7.1** renders and serves 4K `COLOR` and `DARK` wallpapers
 for the Android TV app. The TV’s in-app updater only updates the APK.
 To upgrade the server, change the image tag, pull the image and redeploy
 the stack with your existing mounts and `.env`.
@@ -18,14 +18,14 @@ Requirements:
 ### Published image (TrueNAS / Dockge / Portainer)
 
 Images are published to GitHub Container Registry as
-`ghcr.io/prsmstudio/lobbycard:1.7.0` (tags are also published for `v*`
+`ghcr.io/prsmstudio/lobbycard:1.7.1` (tags are also published for `v*`
 releases). Pull the image instead of using `build: .` when the compose file is
 not next to this repository's `server/Dockerfile`:
 
 ```yaml
 services:
   lobbycard:
-    image: ghcr.io/prsmstudio/lobbycard:1.7.0
+    image: ghcr.io/prsmstudio/lobbycard:1.7.1
     container_name: lobbycard
     ports:
       - "5000:5000"
@@ -119,7 +119,7 @@ The default frosted look remains compatible with the 1.2.1 image.
 The TV resolves [custom lists](../android/README.md#custom-lists) to title IDs
 before sending a render request. No server upgrade is required for this feature.
 
-Android TV 1.7.0 can [fetch wallpapers on demand](../android/README.md#on-demand-server-playback)
+Android TV 1.7.0 and later can [fetch wallpapers on demand](../android/README.md#on-demand-server-playback)
 through the existing batch and image endpoints. The server still renders
 and stores the batch; the TV downloads images as it needs them.
 

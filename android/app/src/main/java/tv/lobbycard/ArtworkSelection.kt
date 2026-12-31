@@ -13,14 +13,14 @@ internal enum class ArtworkSelection(val label: String, val maximum: Int) {
 /** Lazy so filtered titles and failed downloads leave room for later titles. */
 internal fun artworkSelections(
     titles: List<TitleId>, selection: ArtworkSelection, limit: Int, previous: List<CachedCard>,
-    stopped: () -> Boolean, load: (TitleId) -> List<String>
+    stopped: () -> Boolean, selectPrimary: Boolean = false, load: (TitleId) -> List<String>
 ): Sequence<TitleId> = sequence {
     val target = (limit + selection.maximum - 1) / selection.maximum
     val seen = mutableSetOf<String>()
     var remaining = limit
     for ((index, title) in titles.distinctBy { it.path }.withIndex()) {
         if (stopped()) break
-        if (selection == ArtworkSelection.PRIMARY) {
+        if (selection == ArtworkSelection.PRIMARY && !selectPrimary) {
             yield(title)
             continue
         }

@@ -59,8 +59,9 @@ internal data class FocusRequest(
     val calls = FocusCalls()
     // Only date-sensitive badges need a fresh image at midnight.
     private val identity by lazy {
-        val key = listOf(title.normalized, title.movie, title.year, mode, address, theme, size,
-            look.signature(), look.availability.country, family, excluded.sorted()).joinToString("\u0000")
+        val fields = listOf(title.normalized, title.movie, title.year, mode, address, theme, size,
+            look.signature(), look.availability.country, family, excluded.sorted())
+        val key = (if (look.artworkOnly) fields + Wallpapers.ARTWORK_ONLY_REVISION else fields).joinToString("\u0000")
         UUID.nameUUIDFromBytes(key.toByteArray()).toString()
     }
     val filename get() = "$identity.jpg"
@@ -85,6 +86,7 @@ internal data class FocusRequest(
     fun saved(c: Context): Wallpaper? {
         if (title.year != null) return null // Batch records do not carry the release year.
         val data = Wallpapers.prefs(c).all
+        if (look.artworkOnly && ((data["renderRevision"] as? Int) ?: 0) < Wallpapers.ARTWORK_ONLY_REVISION) return null
         if (data["renderedLook"] != look.signature() || data["theme"] != theme.name ||
             data["resolution"] != size.name) return null
         val match = rotationCards(data, family, excluded).filter {
