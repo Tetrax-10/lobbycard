@@ -42,6 +42,7 @@ DEVICE_ROUTES = {
     "/api/ages/list": {"GET"},
     "/api/year/list": {"GET"},
     "/api/render": {"POST"},
+    "/api/render/focus": {"POST"},
     "/api/cancel": {"POST"},
     "/api/status": {"GET"},
     "/api/exclude": {"POST"},

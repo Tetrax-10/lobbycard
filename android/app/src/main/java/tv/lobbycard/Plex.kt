@@ -139,6 +139,51 @@ internal class Plex(private val send: (Request) -> String = defaultSend) {
         return Account(uri, token, clientIdentifier, clientId, issuer = name)
     }
 
+    private fun pages(account: Account, path: String): Sequence<Element> = sequence {
+        val base = account.client.trimEnd('/')
+        var start = 0
+        do {
+            val url = "$base/$path${if ('?' in path) '&' else '?'}X-Plex-Container-Start=$start&X-Plex-Container-Size=100"
+            val page = parseXml(send(Request.Builder().url(url).header("X-Plex-Token", account.access)
+                .header("Accept", "application/xml").build()))
+            val rows = page.children()
+            yieldAll(rows)
+            start += rows.size
+        } while (rows.isNotEmpty() && start < (page.getAttribute("totalSize").toIntOrNull() ?: 0))
+    }
+
+    fun lists(account: Account, playlists: Boolean): List<LibraryList> {
+        val paths = if (playlists) sequenceOf("playlists?playlistType=video") else
+            pages(account, "library/sections").filter { it.getAttribute("type") in setOf("movie", "show") }
+                .mapNotNull { it.getAttribute("key").toLongOrNull() }.map { "library/sections/$it/collections" }
+        val prefix = if (playlists) "playlist" else "collection"
+        return paths.flatMap { pages(account, it) }.mapNotNull { row ->
+            if (playlists && row.getAttribute("playlistType") !in setOf("", "video")) return@mapNotNull null
+            val key = row.getAttribute("ratingKey").toLongOrNull() ?: return@mapNotNull null
+            LibraryList("$prefix/$key", row.getAttribute("title").ifBlank { "List $key" })
+        }.distinctBy { it.key }.toList()
+    }
+
+    fun listItems(account: Account, key: String): List<TitleId> {
+        require(key.matches(Regex("(playlist|collection)/[0-9]+")))
+        val id = key.substringAfter('/')
+        val path = if (key.startsWith("playlist/")) "playlists/$id/items" else "library/collections/$id/items"
+        val result = linkedSetOf<TitleId>()
+        val series = linkedSetOf<Long>()
+        fun add(item: Element) {
+            val type = item.getAttribute("type")
+            when (type) {
+                "movie", "show" -> item.tmdbId().takeIf { it > 0 }?.let { result.add(TitleId(type == "movie", it)) }
+                "episode" -> item.getAttribute("grandparentRatingKey").toLongOrNull()?.let(series::add)
+                "season" -> item.getAttribute("parentRatingKey").toLongOrNull()?.let(series::add)
+            }
+        }
+        pages(account, "$path?includeGuids=1").forEach(::add)
+        for (batch in series.chunked(50))
+            pages(account, "library/metadata/${batch.joinToString(",")}?includeGuids=1").forEach(::add)
+        return result.toList()
+    }
+
     fun titles(account: Account, media: MediaFilter, recent: Boolean): List<TitleId> {
         val token = account.access.takeIf { it.isNotBlank() }
             ?: throw SourceError("Connect Plex first.")

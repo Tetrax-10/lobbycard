@@ -122,6 +122,57 @@ class ServerTests(unittest.TestCase):
                       [f"movie/2/{i}.jpg" for i in range(6)]):
             self.assertEqual(self.client.post("/api/render", json={"titles": paths}).status_code, 400)
 
+    def test_focused_render_returns_jpeg_without_changing_batch(self):
+        from io import BytesIO
+        from PIL import Image
+        url = "/api/render/focus"
+        body = dict(titles=["movie/42"], theme="DARK", family=True, look={"artworkOnly": True})
+        gallery.save_job({"id": "original", "state": "complete", "titles": [[7, False]]})
+        engine.save_memory({"existing": {"title": "Keep"}})
+        original = gallery.last_job()
+        data = dict(title="Sample", backdrop_path="/first.jpg", release_date="2020-01-01")
+        backdrop = BytesIO()
+        Image.new("RGB", (320, 180), "blue").save(backdrop, "JPEG")
+        with patch.object(engine, "fetch_json", return_value=data), \
+             patch.object(engine, "get_director", return_value=""), \
+             patch.object(engine, "get_imdb_id", return_value="tt42"), \
+             patch.object(engine, "get_movie_certification", return_value="PG") as cert, \
+             patch.object(engine.requests, "get") as download, \
+             patch.object(engine, "save_memory") as save:
+            download.return_value.status_code = 200
+            download.return_value.content = backdrop.getvalue()
+            response = self.client.post(url, json=body)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/jpeg")
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            with Image.open(BytesIO(response.data)) as image:
+                self.assertEqual(image.size, (3840, 2160))
+            cert.return_value = "R"
+            self.assertEqual(self.client.post(url, json=body).status_code, 404)
+            gallery.save_excluded(["Sample"])
+            self.assertEqual(self.client.post(url, json={**body, "family": False}).status_code, 404)
+            download.assert_called_once()
+            save.assert_not_called()
+        self.assertEqual(gallery.last_job(), original)
+        self.assertEqual(engine.load_memory(), {"existing": {"title": "Keep"}})
+        for folder in self.themes.values():
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_focus_rejects_batches_and_yields_to_existing_jobs(self):
+        url = "/api/render/focus"
+        body = dict(titles=["tv/42"], theme="COLOR")
+        for changes in ({"titles": ["tv/42", "movie/7"]}, {"titles": ["tv/42/first.jpg"]},
+                        {"family": "no"}, {"theme": None}, {"localDay": "invalid"}):
+            self.assertEqual(self.client.post(url, json={**body, **changes}).status_code, 400)
+        with patch.object(gallery, "_gen_running", True):
+            self.assertEqual(self.client.post(url, json=body).status_code, 409)
+        with patch.object(gallery, "_focus_running", True):
+            self.assertEqual(self.client.post(url, json=body).status_code, 409)
+            self.assertEqual(self.client.post("/api/render", json=body).status_code, 409)
+        with patch.object(gallery, "run_generation", return_value=None):
+            self.assertEqual(self.client.post(url, json=body).status_code, 404)
+            self.assertFalse(gallery._focus_running)
+
     def test_multiple_backdrops_render_import_replay_and_exclude(self):
         paths = ["movie/42/first.jpg", "movie/42/second.jpg"]
         body = dict(titles=paths, theme="COLOR", look={"artworkOnly": True})

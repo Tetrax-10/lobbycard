@@ -141,6 +141,39 @@ internal class WeTrakrApi(private val send: (Request) -> Pair<Int, String> = ::e
         return pool.distinct()
     }
 
+    fun lists(account: Account, section: ListSection = ListSection.PERSONAL): List<LibraryList> {
+        val suffix = when (section) {
+            ListSection.LIKED -> "/liked"
+            ListSection.FOLLOWED -> "/followed"
+            else -> ""
+        }
+        val (status, raw) = request("/sync/lists$suffix", apiKey = account.client, access = account.access)
+        val rows = arrayBody(read(status, raw, "lists")).objects()
+        val result = rows.mapNotNull { row ->
+            val id = row.optLong("id")
+            if (id > 0 && !row.optBoolean("locked"))
+                LibraryList(if (suffix.isEmpty()) "own/$id" else "$id", row.text("name").ifBlank { "List $id" }) else null
+        }
+        if (rows.isNotEmpty() && result.isEmpty() && rows.all { it.optBoolean("locked") })
+            throw SourceError("These lists are locked by WeTrakr. Check your plan.")
+        return result
+    }
+
+    fun listItems(account: Account, key: String): List<TitleId> {
+        val id = key.removePrefix("own/")
+        require(listKey("WeTrakr", id) == id)
+        val path = if (key.startsWith("own/")) "/sync/lists/$id/items" else "/lists/$id/items/all"
+        val found = linkedSetOf<TitleId>()
+        for (page in 1..100) {
+            val (status, raw) = request(path, apiKey = account.client, access = account.access,
+                query = mapOf("limit" to "100", "page" to "$page"))
+            val rows = arrayBody(read(status, raw, "list items"))
+            found += wetrakrMediaIds(rows)
+            if (rows.length() < 100) break
+        }
+        return found.toList()
+    }
+
     fun tracking(account: Account, statusName: String, media: MediaFilter): List<TitleId> {
         // Movies only live in planning, watched and dropped. Shows live in every tracking list.
         val supportsMovies = statusName in setOf("planning", "watched", "dropped")

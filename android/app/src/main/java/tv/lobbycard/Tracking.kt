@@ -22,12 +22,14 @@ internal enum class MediaFilter(val label: String) {
 internal fun MediaFilter.labelFor(provider: String): String =
     if (this == MediaFilter.SERIES && provider == "Letterboxd") "Mini Series" else label
 
-internal enum class Source(val label: String, val provider: String) {
+internal enum class Source(val label: String, val provider: String, val custom: Boolean = false) {
     TRENDING("Weekly trending", "TMDB"),
     TMDB_POPULAR("Popular", "TMDB"),
     TMDB_TOP_RATED("Top rated", "TMDB"),
     TMDB_IN_CINEMAS("In cinemas", "TMDB"),
     TMDB_UPCOMING("Upcoming", "TMDB"),
+    TMDB_LIST("Public lists", "TMDB", true),
+    TMDB_DISCOVER("Discover", "TMDB", true),
     TRAKT_TRENDING("Trending", "Trakt"),
     TRAKT_POPULAR("Popular", "Trakt"),
     TRAKT_IN_CINEMAS("In cinemas", "Trakt"),
@@ -36,27 +38,33 @@ internal enum class Source(val label: String, val provider: String) {
     TRAKT_LIST("Watchlist", "Trakt"),
     TRAKT_FAVORITES("Favorites", "Trakt"),
     TRAKT_HISTORY("History", "Trakt"),
+    TRAKT_CUSTOM("My lists", "Trakt", true),
     SIMKL_TRENDING_TODAY("Trending today", "Simkl"),
     SIMKL_TRENDING_WEEK("Trending this week", "Simkl"),
     SIMKL_TRENDING_MONTH("Trending this month", "Simkl"),
     SIMKL_PLANNED("Plan to Watch", "Simkl"),
     SIMKL_HISTORY("History", "Simkl"),
+    SIMKL_CUSTOM("My lists", "Simkl", true),
     MDBLIST_WATCHLIST("Watchlist", "MDBList"),
     MDBLIST_HISTORY("Watched history", "MDBList"),
+    MDBLIST_CUSTOM("My lists", "MDBList", true),
     WETRAKR_TRENDING("Trending", "WeTrakr"),
     WETRAKR_POPULAR("Popular", "WeTrakr"),
     WETRAKR_WATCHING("Watching", "WeTrakr"),
     WETRAKR_WAITING("Waiting", "WeTrakr"),
     WETRAKR_PLANNING("Plan to Watch", "WeTrakr"),
     WETRAKR_WATCHED("Watched history", "WeTrakr"),
+    WETRAKR_CUSTOM("My lists", "WeTrakr", true),
     LETTERBOXD_DIARY("Recent diary", "Letterboxd"),
     LETTERBOXD_WATCHLIST("Watchlist", "Letterboxd"),
     LETTERBOXD_POPULAR("Popular this week", "Letterboxd"),
     LETTERBOXD_TOP("Top 500", "Letterboxd"),
-    LETTERBOXD_LIST("List", "Letterboxd"),
+    LETTERBOXD_LIST("My lists", "Letterboxd", true),
     JELLYFIN("Library", "Jellyfin"),
+    JELLYFIN_LIST("Collections & playlists", "Jellyfin", true),
     PLEX_LIBRARY("Library", "Plex"),
-    PLEX_RECENT("Recently added", "Plex");
+    PLEX_RECENT("Recently added", "Plex"),
+    PLEX_LIST("Collections & playlists", "Plex", true);
 
     val display get() = "$provider $label"
     val requiresAccount get() = when (this) {

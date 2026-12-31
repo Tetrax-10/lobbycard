@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lobbycard · Manage lists</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d0c12; --surface:#19171e; --field:#24222b;
+      --border:#423e4c; --text:#faf6f1; --muted:#beb8c4; --accent:#ff762d; --ink:#1b1009; --alert:#ffaaa5; }
+    * { box-sizing:border-box }
+    [hidden] { display:none !important }
+    body { margin:0; font:16px/1.45 Inter,system-ui,sans-serif; color:var(--text); background:var(--bg) }
+    main { margin:auto; max-width:620px; padding:24px 16px 48px }
+    header { display:flex; align-items:center; gap:9px; font:bold 21px Georgia,serif }
+    svg { color:var(--accent) }
+    h1 { margin:24px 0 6px; letter-spacing:-.04em; font-size:28px }
+    h2 { font-size:18px; margin:24px 0 10px }
+    p { color:var(--muted); margin:0 0 16px; font-size:14px }
+    section,article { padding:16px; border-radius:16px; background:var(--surface); margin:12px 0 }
+    section h2 { margin:0 0 14px }
+    label { display:grid; gap:5px; color:var(--muted); font-size:14px; min-width:0 }
+    input,select,button { font:inherit; font-size:16px; border-radius:10px; color:var(--text); min-height:46px;
+      background:var(--field); border:1px solid var(--border); padding:10px; min-width:0; width:100% }
+    button { font-weight:600; cursor:pointer }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+    button:disabled { opacity:.65; cursor:wait }
+    .primary { background:var(--accent); color:var(--ink); border-color:transparent }
+    .remove { color:var(--alert); border:0; background:none; width:auto }
+    form,.grid { display:grid; gap:14px }
+    .grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:12px }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px }
+    .actions>* { flex:1 1 auto; width:auto }
+    strong { display:block; overflow-wrap:anywhere }
+    #notice { position:sticky; top:8px; z-index:1; background:var(--field); border-left:3px solid var(--accent);
+      border-radius:6px; padding:12px; margin:12px 0; overflow-wrap:anywhere }
+    #notice.error { color:var(--alert); border-color:var(--alert) }
+    #groups { display:grid; gap:8px }
+    #groups button { text-align:left; padding-inline:14px }
+    #groups button:after { content:"›"; float:right; color:var(--accent) }
+    @media (max-width:370px) { .grid { grid-template-columns:1fr } }
+  </style>
+</head>
+<body>
+<main>
+  <header><svg viewBox="0 0 32 24" width="31" height="24" fill="currentColor" aria-hidden="true">
+    <path fill-rule="evenodd" d="M3 1h26q2 0 2 2v6a3 3 0 0 0 0 6v6q0 2-2 2H3q-2 0-2-2v-6a3 3 0 0 0 0-6V3q0-2 2-2M12 5v14h10v-3h-6V5Z"/>
+  </svg>Lobbycard</header>
+  <h1 id="heading">Manage lists</h1>
+  <p>Keep this menu open on your TV. After saving, select your list on the TV and choose Generate.</p>
+  <div id="notice" role="status" aria-live="polite">Connecting to your TV…</div>
+  <section id="editor" hidden>
+    <h2 id="formTitle">Add public list</h2>
+    <form id="entry" autocomplete="off">
+      <label id="urlField">List link or ID<input name="link" inputmode="url" autocapitalize="off" spellcheck="false" maxlength="2048"></label>
+      <label>List name<input name="title" placeholder="Optional" maxlength="100"></label>
+      <label>Include<select name="media"></select></label>
+      <div class="grid" id="filters" hidden>
+        <label>Sort by<select name="sort"></select></label>
+        <label>Genre<select name="genre"></select></label>
+        <label>Original language<input name="language" placeholder="Any · en" maxlength="2"></label>
+        <label>Country of origin<input name="country" placeholder="Any · GB" maxlength="2"></label>
+        <label>Released from<input name="from" placeholder="YYYY-MM-DD" maxlength="10"></label>
+        <label>Released through<input name="until" placeholder="YYYY-MM-DD" maxlength="10"></label>
+        <label>Minimum rating<input type="number" min="0" max="10" step="any" inputmode="decimal" name="score" placeholder="0–10"></label>
+        <label>Minimum votes<input type="number" min="0" inputmode="numeric" name="votes" placeholder="Any"></label>
+        <label>Certification<input name="certification" placeholder="Any · PG-13" maxlength="20"></label>
+        <label>Rating country<input name="region" value="US" maxlength="2"></label>
+      </div>
+      <button class="primary" type="submit">Save on TV</button>
+      <button id="cancel" type="button" hidden>Cancel edit</button>
+    </form>
+  </section>
+  <div id="groups"></div>
+  <section id="browse" hidden>
+    <h2 id="groupTitle"></h2>
+    <form id="importList">
+      <label>List<select name="ref" required></select></label>
+      <label>Include<select name="media"></select></label>
+      <button class="primary" type="submit">Save on TV</button>
+    </form>
+  </section>
+  <div id="shortcuts" hidden>
+    <h2>Saved on this TV</h2>
+    <div id="saved"></div>
+  </div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const form = $('entry'), fields = form.elements, media = {BOTH:'Both', MOVIES:'Movies', SERIES:'TV series'};
+  let state, editing = '', pending = false;
+  function notice(message, error=false) {
+    $('notice').hidden = !message;
+    $('notice').classList.toggle('error', error);
+    $('notice').textContent = message;
+  }
+  function options(select, items, value) {
+    select.replaceChildren(...Object.entries(items).map(([id,label]) => new Option(label,id)));
+    if (value) select.value = value;
+  }
+  function choices(select, items) {
+    options(select, Object.fromEntries(items.map(item => [item,item])));
+  }
+  function genres() {
+    const movie = fields.media.value === 'MOVIES';
+    choices(fields.genre, movie ? state.movies : state.series);
+    fields.certification.parentElement.hidden = fields.region.parentElement.hidden = !movie;
+  }
+  function edit(item) {
+    form.reset();
+    editing = item?.ref || '';
+    $('cancel').hidden = !editing;
+    $('formTitle').textContent = state.discover ? (item ? 'Edit search' : 'Create a search') : 'Add public list';
+    if (!state.discover) return;
+    fields.media.value = item?.media || 'MOVIES';
+    genres();
+    if (item) {
+      fields.title.value = item.title;
+      const names = ['genre','sort','language','country','from','until','score','votes','certification','region'];
+      names.forEach((key,i) => fields[key].value = item.filters[i+1]);
+      form.scrollIntoView({block:'start'});
+      fields.title.focus();
+    }
+  }
+  function button(text, action, style='') {
+    const el = document.createElement('button');
+    el.type = 'button'; el.textContent = text; el.className = style; el.onclick = action;
+    return el;
+  }
+  function saved() {
+    $('saved').replaceChildren();
+    if (!state.saved.length) {
+      const p = document.createElement('p');
+      p.textContent = 'No lists saved yet.'; $('saved').append(p);
+    }
+    for (const item of state.saved) {
+      const card = document.createElement('article'), name = document.createElement('strong');
+      name.textContent = item.title;
+      const actions = document.createElement('div'); actions.className = 'actions';
+      if (state.discover) {
+        const kind = document.createElement('span'); kind.textContent = media[item.media];
+        actions.append(kind,button('Edit',()=>edit(item)));
+      } else {
+        const select = document.createElement('select');
+        select.setAttribute('aria-label','Media for '+item.title); options(select,media,item.media);
+        actions.append(select,button('Save media',()=>send({op:'media',ref:item.ref,media:select.value})));
+      }
+      actions.append(button('Remove',()=>{
+        if (confirm('Remove “'+item.title+'” from this TV?')) send({op:'remove',ref:item.ref});
+      },'remove'));
+      card.append(name,actions); $('saved').append(card);
+    }
+  }
+  function setup() {
+    if (state.provider === 'Letterboxd') media.SERIES = 'Mini Series';
+    $('heading').textContent = state.provider + (state.discover ? ' Discover' : ' lists');
+    $('editor').hidden = !state.example && !state.discover;
+    $('urlField').hidden = !state.example;
+    fields.link.required = Boolean(state.example);
+    fields.link.placeholder = state.example;
+    $('filters').hidden = !state.discover;
+    options(fields.media, state.discover ? {MOVIES:'Movies',SERIES:'TV series'} : media);
+    if (state.discover) {
+      fields.media.onchange = genres; choices(fields.sort,state.sorts); edit();
+    }
+    options($('importList').elements.media,media);
+    for (const group of state.sections) {
+      $('groups').append(button(group.label,()=>{
+        $('groupTitle').textContent = group.label;
+        $('browse').hidden = true;
+        send({op:'browse',section:group.id});
+      }));
+    }
+    $('shortcuts').hidden = false;
+  }
+  async function send(data) {
+    if (pending) return;
+    pending = true;
+    document.querySelectorAll('button').forEach(b=>b.disabled=true);
+    notice(data.op === 'browse' ? 'Loading lists…' : data.op === 'load' ? 'Connecting to your TV…' : 'Saving…');
+    try {
+      const response = await fetch(location.pathname,{method:'POST',headers:{'X-Lobbycard':'lists'},body:new URLSearchParams(data)});
+      if (response.status === 410) return notice('This menu closed. Scan the new QR code on your TV.',true);
+      const result = await response.json();
+      if (!response.ok) return notice(result.error,true);
+      if (data.op === 'browse') {
+        if (!result.entries.length) return notice('No available lists found.');
+        const imports = $('importList').elements;
+        options(imports.ref,Object.fromEntries(result.entries.map(item=>[item.ref,item.title])));
+        imports.ref.onchange = () => {
+          imports.media.value = result.entries.find(item => item.ref === imports.ref.value).media;
+        };
+        imports.ref.onchange();
+        $('browse').hidden = false; notice(''); $('browse').scrollIntoView({block:'nearest'});
+      } else {
+        state = result;
+        if (data.op === 'load') setup();
+        if (['add','discover'].includes(data.op) || (data.op === 'remove' && editing === data.ref)) edit();
+        saved();
+        notice(data.op === 'load' ? '' : data.op === 'remove' ? 'Removed from this TV.' : 'Saved on your TV.');
+      }
+    } catch {
+      notice('Couldn’t reach your TV. Check Wi-Fi and scan the QR code again.',true);
+    } finally {
+      pending = false;
+      document.querySelectorAll('button').forEach(b=>b.disabled=false);
+    }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    send({...Object.fromEntries(new FormData(form)),op:state.discover?'discover':'add',ref:editing});
+  };
+  $('cancel').onclick = ()=>edit();
+  $('importList').onsubmit = event => {
+    event.preventDefault();
+    send({...Object.fromEntries(new FormData(event.target)),op:'import'});
+  };
+  send({op:'load'});
+</script>
+</body>
+</html>

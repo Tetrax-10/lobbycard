@@ -4,6 +4,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NewChangesTest {
+    @Test fun playbackReleaseHasItsOwnModeIndicator() {
+        for (version in listOf("1.7.0", "1.7.0-beta.1")) {
+            assertEquals("1.7.0", NewChanges.notesVersion(version))
+            assertTrue(NewChanges.unseenWhatsNew("1.6.1", version))
+            assertTrue(NewChanges.unseenStorage(null, version))
+            assertFalse(NewChanges.unseenStorage("1.7.0", version))
+            assertFalse(NewChanges.unseenLibrary(null, version))
+        }
+        assertFalse(NewChanges.unseenStorage(null, "1.6.1"))
+    }
+
+    @Test fun customListsHaveTheirOwnReleaseNotesAndLibraryIndicator() {
+        for (version in listOf("1.6.1", "1.6.1-beta.3")) {
+            assertEquals("1.6.1", NewChanges.notesVersion(version))
+            assertTrue(NewChanges.unseenWhatsNew("1.6.0", version))
+            assertTrue(NewChanges.unseenLibrary(null, version))
+            assertFalse(NewChanges.unseenLibrary("1.6.1", version))
+        }
+        assertFalse(NewChanges.unseenLibrary(null, "1.6.0"))
+    }
+
+    @Test fun focusReleaseShowsNewNotesAfterTheScreensaverRelease() {
+        for (version in listOf("1.6.0", "1.6.0-beta.4")) {
+            assertEquals("1.6.0", NewChanges.notesVersion(version))
+            assertTrue(NewChanges.unseenWhatsNew("1.5.0", version))
+            assertFalse(NewChanges.unseenWhatsNew("1.6.0", version))
+            assertFalse(NewChanges.unseenAppearance("1.4.0", version))
+        }
+    }
+
     @Test fun screensaverReleaseRefreshesNotesWithoutRepeatingArtworkBadges() {
         for (version in listOf("1.5.0", "1.5.0-beta.3")) {
             assertEquals("1.5.0", NewChanges.notesVersion(version))

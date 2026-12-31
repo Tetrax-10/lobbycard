@@ -1,6 +1,6 @@
 # Use Lobbycard as your TV screensaver
 
-1. Generate at least two wallpapers in Lobbycard. The screensaver uses the images saved on this TV, including your family rating and exclusion filters. It works independently of Projectivy.
+1. Generate at least two wallpapers in Lobbycard. The screensaver uses your rotation, including family rating and exclusion filters. In Server mode with [On demand](../android/README.md#on-demand-server-playback), it fetches images as needed and uses cached images offline. It works independently of Projectivy.
 2. Open **Screensaver**, choose a duration, transition and shuffle setting, then select **Preview screensaver**. Press Back to return.
 3. Select **Set up on TV → TV screensaver settings**. If your TV lists **Lobbycard**, select it. Use **Start now** if available, or leave the TV idle.
 

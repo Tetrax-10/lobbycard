@@ -1147,6 +1147,10 @@ def render_on_canvas(
 
 def _save_canvas(canvas, background_dir, output_name, is_movie, tmdb_id):
     out = canvas.convert("RGB")
+    if background_dir is None:
+        stream = BytesIO()
+        out.save(stream, format="JPEG", quality=95)
+        return stream.getvalue()
     subdir = background_dir
     os.makedirs(subdir, exist_ok=True)
     filename = os.path.join(subdir, output_name or f"{'movie' if is_movie else 'tv'}-{tmdb_id}.jpg")
@@ -1179,6 +1183,7 @@ def process_item(
     output_name=None,
     look=None,
     availability_rows=None,
+    in_memory=False,
 ):
     look = looks.normalized(look)
     # Download backdrop once
@@ -1239,6 +1244,8 @@ def process_item(
     for variant, enabled, directory in (("DARK", VARIANT_DARK, DIR_DARK), ("COLOR", VARIANT_COLOR, DIR_COLOR)):
         if not enabled or theme not in (None, variant):
             continue
+        if in_memory:
+            directory = None
         if styled:
             canvas = build_canvas_DARK(original) if variant == "DARK" else build_canvas_COLOR(original, look)
             canvas.paste(backdrop_small, (offset_x, 0), backdrop_small)
@@ -1881,7 +1888,10 @@ def artwork_path(item):
 
 
 def run_generation(batch_size=None, family_only=False, source_id=None, titles=None, theme=None,
-                   published=None, cancelled=None, look=None, local_day=None):
+                   published=None, cancelled=None, look=None, local_day=None, focus=False):
+    """Render a batch, or return a single transient JPEG without publishing any files."""
+    if focus and (not titles or len(titles) != 1 or theme not in ("COLOR", "DARK")):
+        raise ValueError("Focus requires one title and a theme")
     active_look = looks.normalized(look) if look is not None else looks.load_look()
     show_info = looks.draws_information(active_look)
     # Server feeds use scores and offers for selection. Explicit TV lists don't need them.
@@ -1903,7 +1913,7 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
         return movie_id in screenings
 
     style_hash = looks.look_hash(active_look)
-    memory = load_memory()
+    memory = {} if focus else load_memory()
     ratings_for = batch_ratings(memory)
     excluded = load_excluded_titles()
 
@@ -2004,7 +2014,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             title   = details["title"]
 
             if title in excluded:
-                print(f"[Skip] Excluded: {title}")
+                if not focus:
+                    print(f"[Skip] Excluded: {title}")
                 continue
 
             if backdrop and backdrop != details["backdrop_path"] and backdrop not in details.get("backdrops", ()):
@@ -2012,7 +2023,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 continue
             image_path = backdrop or details["backdrop_path"]
             if not image_path:
-                print(f"[Skip] No backdrop: {title}")
+                if not focus:
+                    print(f"[Skip] No backdrop: {title}")
                 continue
 
             if "certification" not in info:
@@ -2021,7 +2033,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             imdb_id = info["imdb"]
             certification = info["certification"]
             if family_only and not is_family_certification(certification):
-                print(f"[Skip] Not family rated ({certification or 'unrated'}): {title}")
+                if not focus:
+                    print(f"[Skip] Not family rated ({certification or 'unrated'}): {title}")
                 continue
             if "ratings" not in info:
                 info["ratings"] = ratings_for(imdb_id, tmdb_id, is_movie) if needs_scores else {}
@@ -2060,6 +2073,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                       if enabled and theme in (None, key.upper()) and
                       (hashes.get(key) != r_hash or not os.path.isfile(os.path.join(folder, filename)))]
             if not needed:
+                if focus:
+                    return None
                 if rows:
                     cached["availability_day"] = today.isoformat()
                 print(f"[Cache] Up to date: {title}")
@@ -2067,7 +2082,8 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 publish(cache_key)
                 continue
 
-            print(f"[Render] {title}: {', '.join(needed)}")
+            if not focus:
+                print(f"[Render] {title}: {', '.join(needed)}")
 
             runtime  = details["runtime"]
             duration = f"{runtime} min" if runtime else None
@@ -2092,8 +2108,11 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
                 director      = details.get("director"),
                 look          = active_look,
                 availability_rows = rows,
+                **({"in_memory": True} if focus else {}),
             )
 
+            if focus:
+                return saved_files.get(theme.lower())
             if not saved_files:
                 print(f"[Skip] Nothing rendered (missing logo?): {title}")
                 continue
@@ -2123,11 +2142,16 @@ def run_generation(batch_size=None, family_only=False, source_id=None, titles=No
             tag_entry(memory, cache_key, names, active)
             publish(cache_key)
         except Exception as e:
+            if focus:
+                print(f"[Focus] Render unavailable: {type(e).__name__}")
+                return None
             import traceback
             print(f"[ERROR] {tmdb_id} failed, continuing with next: {e}")
             traceback.print_exc()
             continue
 
+    if focus:
+        return None
     managed_sources = None if not source_id or source_id == "all" else {
         name for _, name, _, _ in configured_sources
     }

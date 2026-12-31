@@ -125,8 +125,8 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
         return builder.build()
     }
 
-    private fun read(url: HttpUrl, maxBytes: Long, json: String? = null): ByteArray {
-        client.newCall(request(url, json)).execute().use { response ->
+    private fun read(url: HttpUrl, maxBytes: Long, json: String? = null, calls: FocusCalls? = null): ByteArray {
+        return client.newCall(request(url, json)).readResponse(calls) { response ->
             when (response.code) {
                 200 -> Unit
                 401, 403, 426, 429 -> throw serverHttpError(response.code)
@@ -136,7 +136,7 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
             }
             val source = response.body?.source() ?: throw IOException("Empty response")
             if (source.request(maxBytes + 1)) throw IOException("Response too large")
-            return source.readByteArray()
+            source.readByteArray()
         }
     }
 
@@ -157,6 +157,15 @@ class Server internal constructor(address: String, val theme: Theme, val familyO
 
     internal fun download(file: File, card: Card) {
         file.writeBytes(read(card.image, 16L * 1024 * 1024))
+    }
+
+    /** One transient image. Never submit a replacement batch for a launcher focus event. */
+    internal fun focused(file: File, id: TitleId, calls: FocusCalls) {
+        val url = base.newBuilder().addPathSegments("api/render/focus").build()
+        val localLook = look.copy(availability = look.availability.copy(region = look.availability.country))
+        val body = JSONObject(renderBody(listOf(id), familyOnly, theme, localLook))
+            .put("localDay", java.time.LocalDate.now().toString())
+        file.writeBytes(read(url, 16L * 1024 * 1024, body.toString(), calls))
     }
 
     private val capabilities by lazy { status() }
